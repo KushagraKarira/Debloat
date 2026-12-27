@@ -1,0 +1,6 @@
+debloater
+test_core
+resources.c
+debloater-*.tar.gz
+build-dir/
+.flatpak-builder/

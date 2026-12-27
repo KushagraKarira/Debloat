@@ -1,40 +1,85 @@
-name: Manual Release
+name: Release
 
 on:
+  push:
+    tags:
+      - 'v*'
   workflow_dispatch:
     inputs:
       tag_name:
-        description: 'Tag name for release (e.g. v1.0.0)'
+        description: 'Tag name for release (e.g. v2.0.0)'
         required: true
-        default: '1.0'
+        default: 'v2.0.0'
 
-# Permission needed to create releases
 permissions:
   contents: write
 
 jobs:
-  release:
-    runs-on: ubuntu-latest
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-latest
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
 
     steps:
       - name: Checkout code
         uses: actions/checkout@v6
 
+      - name: Determine Version
+        id: ver
+        run: |
+          TAG="${{ github.event.inputs.tag_name || github.ref_name }}"
+          VER="${TAG#v}"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "version=$VER" >> "$GITHUB_OUTPUT"
+
       - name: Install Dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y libgtk-4-dev libadwaita-1-dev gcc pkg-config
+          sudo apt-get install -y libgtk-4-dev libadwaita-1-dev libglib2.0-dev-bin gcc make pkg-config
 
-      - name: Compile
+      - name: Build, Test, and Package
         run: |
-          glib-compile-resources --target=resources.c --generate-source resources.xml
-          gcc -Wall -O2 -o debloater app.c resources.c $(pkg-config --cflags --libs gtk4 libadwaita-1)
+          chmod +x packaging/build-tarball.sh
+          make APP_VERSION="${{ steps.ver.outputs.version }}"
+          make APP_VERSION="${{ steps.ver.outputs.version }}" test
+          make APP_VERSION="${{ steps.ver.outputs.version }}" tarball
+          cp debloater "debloater-linux-${{ matrix.arch }}"
 
-      - name: Create Release and Upload Asset
-        uses: softprops/action-gh-release@v1
+      - name: Upload Release Assets (${{ matrix.arch }})
+        uses: actions/upload-artifact@v7
         with:
-          tag_name: ${{ inputs.tag_name }}
-          files: debloater
+          name: release-${{ matrix.arch }}
+          path: |
+            debloater-*-linux-*.tar.gz
+            debloater-linux-${{ matrix.arch }}
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download Built Assets
+        uses: actions/download-artifact@v5
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Generate Checksums
+        run: |
+          cd dist
+          sha256sum * > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Create Release and Upload Assets
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.event.inputs.tag_name || github.ref_name }}
+          files: dist/*
           generate_release_notes: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

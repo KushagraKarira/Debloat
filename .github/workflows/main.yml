@@ -7,29 +7,50 @@ on:
     branches: [ "master", "main" ]
 
 jobs:
-  build:
+  validate:
     runs-on: ubuntu-latest
-
     steps:
-      # 1. Check out code from repository
       - name: Checkout code
         uses: actions/checkout@v6
 
-      # 2. Install GTK4, Libadwaita development libraries, and GCC compiler
+      - name: Validate packages.ini & metadata
+        run: |
+          python3 scripts/validate_packages.py
+          python3 -c 'import xml.etree.ElementTree as ET; ET.parse("data/com.KushagraKarira.Debloat.metainfo.xml"); ET.parse("resources.xml")'
+
+  build:
+    needs: validate
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-latest
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v6
+
       - name: Install Dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y libgtk-4-dev libadwaita-1-dev gcc pkg-config
+          sudo apt-get install -y libgtk-4-dev libadwaita-1-dev libglib2.0-dev-bin gcc make pkg-config
 
-      # 3. Compile the application
-      - name: Compile
+      - name: Build, Test, and Package
         run: |
-          glib-compile-resources --target=resources.c --generate-source resources.xml
-          gcc -Wall -O2 -o debloater app.c resources.c $(pkg-config --cflags --libs gtk4 libadwaita-1)
+          chmod +x packaging/build-tarball.sh
+          make
+          make test
+          ./debloater --version
+          ./debloater --categories
+          ./debloater --list --tag ads --json | python3 -c 'import sys, json; data = json.load(sys.stdin); assert len(data) > 50, len(data); print(f"CLI JSON OK: {len(data)} ads packages")'
+          make tarball
 
-      # 4. Upload build binary as an artifact
-      - name: Upload Build Artifact
+      - name: Upload Build Artifact (${{ matrix.arch }})
         uses: actions/upload-artifact@v7
         with:
-          name: debloat-app-linux
-          path: debloater
+          name: debloater-linux-${{ matrix.arch }}
+          path: debloater-*-linux-*.tar.gz

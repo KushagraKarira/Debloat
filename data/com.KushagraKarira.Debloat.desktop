@@ -1,0 +1,11 @@
+[Desktop Entry]
+Name=Android Debloater
+GenericName=Android Package Manager
+Comment=Remove ads, bloatware, and unwanted system apps from Android devices over ADB
+Exec=debloater
+Icon=com.KushagraKarira.Debloat
+Terminal=false
+Type=Application
+Categories=Utility;System;
+Keywords=android;adb;debloat;bloatware;uninstall;disable;
+StartupWMClass=com.KushagraKarira.Debloat
