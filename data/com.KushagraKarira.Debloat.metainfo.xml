@@ -19,6 +19,7 @@
       <li>Built-in Wireless ADB pairing and connection dialog (Android 11+)</li>
       <li>Automatic background packages.ini updates with offline fallback</li>
       <li>Headless CLI mode for scripts and SSH sessions</li>
+      <li>Experimental ADB tweaks tab (animations, Private DNS, hidden menus, Phantom Process Killer, maintenance, and reboot tools)</li>
       <li>Persistent per-device Undo history shared between GUI and CLI</li>
     </ul>
   </description>

@@ -16,6 +16,7 @@
 
 #include "ui.h"
 #include "adb.h"
+#include "experimental.h"
 #include "packages.h"
 #include "undo.h"
 
@@ -87,6 +88,9 @@ typedef struct {
     /* Undo page state */
     GList *uninstalled_app_list;       /* AppItem* */
     GtkWidget *uninstalled_list_box;
+
+    /* Experimental tab */
+    ExperimentalView *experimental_view;
 
     /* Debug page widgets */
     GtkWidget *debug_command_entry;
@@ -953,6 +957,7 @@ static void on_adb_device_selected(GtkDropDown *dropdown, GParamSpec *pspec, App
         detect_device_info_async(state);
         query_installed_packages_async(state);
         load_undo_state_for_device(state);
+        experimental_set_device(state->experimental_view, state->selected_device_id);
     } else {
         gtk_label_set_text(GTK_LABEL(state->device_status_label), "No device selected.");
         if (state->installed_packages_set) {
@@ -961,6 +966,7 @@ static void on_adb_device_selected(GtkDropDown *dropdown, GParamSpec *pspec, App
         }
         refresh_app_install_badges(state);
         clear_uninstalled_list_ui_and_data(state);
+        experimental_set_device(state->experimental_view, NULL);
     }
     update_action_bar_visibility(state);
 }
@@ -1675,6 +1681,10 @@ static void update_app_list(AppState *state) {
 
 /* --- APPLICATION LIFECYCLE --- */
 
+static void on_experimental_toast(gpointer user_data, const gchar *message) {
+    show_toast((AppState *)user_data, message);
+}
+
 static void activate(GtkApplication *app, AppState *state) {
     state->selected_device_id = NULL;
     state->selected_manufacturer_id = g_strdup(ALL_BLOAT_CATEGORY_ID);
@@ -2062,6 +2072,16 @@ static void activate(GtkApplication *app, AppState *state) {
     gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(debug_page_scrolled), debug_clamp);
     adw_view_stack_add_titled_with_icon(ADW_VIEW_STACK(view_stack), debug_page_scrolled, "debug", "Debug", "utilities-terminal-symbolic");
 
+    /* --- PAGE 4: EXPERIMENTAL --- */
+    state->experimental_view = experimental_new(GTK_WINDOW(state->window), on_experimental_toast, state);
+    adw_view_stack_add_titled_with_icon(
+        ADW_VIEW_STACK(view_stack),
+        experimental_get_widget(state->experimental_view),
+        "experimental",
+        "Experimental",
+        "applications-science-symbolic"
+    );
+
     /* Load local/embedded packages, populate UI, discover ADB devices, and autofetch updates */
     state->packages_key_file = packages_load_default(state->packages_override, NULL);
     update_device_list(state);
@@ -2078,6 +2098,9 @@ static void on_shutdown(GtkApplication *app, gpointer user_data) {
     (void)app;
     (void)user_data;
     if (!app_state) return;
+
+    experimental_free(app_state->experimental_view);
+    app_state->experimental_view = NULL;
 
     g_free(app_state->packages_override);
     g_free(app_state->selected_device_id);

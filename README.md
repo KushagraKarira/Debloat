@@ -21,6 +21,7 @@ Android Debloater is a native Linux desktop **and headless terminal (CLI)** app 
 - **Wireless ADB (Android 11+):** Built-in **Pair / Connect** dialog for debugging over Wi-Fi without a USB cable.
 - **Automatic `packages.ini` Updates:** Non-blocking startup auto-fetch (via `curl`/`wget`) saves validated updates to `~/.local/share/android-debloater/packages.ini` with silent offline fallback (disable with `--no-update`).
 - **Headless CLI Mode:** Full scriptable terminal interface with `--json`, `--dry-run`, wireless ADB, and shared undo history — works over SSH with no display required.
+- **Experimental Tweaks Tab:** Rootless ADB tweaks including animation scales, custom DPI/refresh rate, status bar icon blacklist, Demo Mode, Private DNS (AdGuard/Quad9/Cloudflare/Custom), Phantom Process Killer disable, `WRITE_SECURE_SETTINGS` presets, hidden menus (`RadioInfo`, System UI Tuner, Notification History), ART optimization, screenshot capture, and confirmed reboot/reset controls.
 - **Persistent Per-Device Undo & Restore All:** Remove/disable history is saved per device and shared between GUI and CLI.
 - **Multi-Arch Linux Releases:** Built and tested on both `x86_64` and `aarch64` (ARM64), with a Flatpak manifest and portable tarball installer.
 
