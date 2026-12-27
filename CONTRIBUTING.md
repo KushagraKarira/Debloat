@@ -1,41 +1,65 @@
 # Contributing to Android Debloater
 
-Thank you for your interest in contributing to [Android Debloater](https://github.com/KushagraKarira/Debloat)! Whether you are submitting package lists for new devices, fixing bugs, or improving documentation, your help is appreciated.
+Thank you for contributing to [Android Debloater](https://github.com/KushagraKarira/Debloat)! Please read our [Code of Conduct](https://github.com/KushagraKarira/Debloat/blob/master/CODE_OF_CONDUCT.md) before participating.
 
-Please read our [Code of Conduct](https://github.com/KushagraKarira/Debloat/blob/master/CODE_OF_CONDUCT.md) before participating.
+## Project Architecture
+
+The codebase is split into small, focused C modules so it is easy to navigate and test:
+
+| File | Responsibility | GTK Required? |
+| :--- | :--- | :---: |
+| `src/types.h` | Shared enums, structs, and constants (`RiskLevel`, `DebloatMode`, `PackageEntry`, `AdbResult`, etc.) | No |
+| `src/adb.h`, `src/adb.c` | Sync & async `adb` subprocess runners, output parsers, OEM/brand matching, Wireless ADB helpers | No |
+| `src/packages.h`, `src/packages.c` | `packages.ini` loader, `[Shared]`/`@shared` resolver, flag helpers, and background auto-fetch updater | No |
+| `src/undo.h`, `src/undo.c` | Per-device undo history persistence shared between GUI and CLI | No |
+| `src/cli.h`, `src/cli.c` | Headless terminal mode (`GOptionContext`), `--json`, `--dry-run`, wireless pairing, and batch actions | No |
+| `src/ui.h`, `src/ui.c` | Modern GTK4 / Libadwaita 1.5 desktop UI (filter chips, All Bloat view, Wireless ADB dialog, Debug tab) | Yes |
+| `src/main.c` | Entry point — dispatches CLI mode when action flags are provided, otherwise launches the GUI | Yes |
+| `tests/test_core.c` | Headless GLib unit tests for ADB parsers, `packages.ini` resolution, validation, and undo persistence | No |
+| `scripts/validate_packages.py` | CI validator ensuring `packages.ini` format integrity, deduplication, and valid `@shared` references | No |
 
 ## Ways to Contribute
 
-### 1. Share Device & Bloatware Package Lists
+### 1. Add or Refine Packages (`packages.ini`)
 
-Expanding coverage across Android manufacturers and carriers is one of the fastest ways to help:
+Format:
 
-1. Connect your Android device via USB with **USB Debugging** enabled.
-2. Run the following command to list installed packages:
+```ini
+# Unique to one OEM/category:
+[ManufacturerID]
+package.name = Display Name|risk|short description|comma,separated,flags
+
+# Used in 2+ categories: define ONCE in [Shared] and reference with @shared:
+[Shared]
+com.example.bloat = Example Bloat|safe|What it does|ads,telemetry
+
+[ManufacturerA]
+com.example.bloat = @shared
+```
+
+- `risk`: `safe` or `caution`.
+- Common flags: `ads`, `telemetry`, `store`, `browser`, `cloud`, `social`, `ai`, `gaming`, `carrier`, `media`, `utility`, `setup`, `legacy`, `wallpaper`, `support`, `testing`, `overlay`, `wallet`, `disable-only`.
+- Run `make validate` before opening a Pull Request to confirm there are no duplicates or formatting errors.
+
+### 2. Submit Code Changes
+
+1. Fork the repository and create a branch from `master`:
    ```bash
-   adb shell pm list packages
+   git checkout -b feat/your-change
    ```
-3. Open a new [Issue](https://github.com/KushagraKarira/Debloat/issues) with your **device model**, **Android/UI version**, and the **package list** (noting any known bloatware or adware packages), or submit a Pull Request updating [packages.ini](https://github.com/KushagraKarira/Debloat/blob/master/packages.ini) with appropriate risk levels (`Safe` or `Caution`).
-
-### 2. Report Bugs or Request Features
-
-- Check existing [Issues](https://github.com/KushagraKarira/Debloat/issues) first to avoid duplicates.
-- Include your **Linux distribution**, **ADB version**, **Android device model**, and clear steps to reproduce the issue (or screenshots/output from the **Debug** tab).
-
-### 3. Submit Code Changes (Pull Requests)
-
-1. Fork the repository and create a new branch from `master`:
+2. Make your edits in the relevant module under `src/`.
+3. Verify locally:
    ```bash
-   git checkout -b fix/your-branch-name
+   make validate
+   make
+   make test
    ```
-2. Make your changes (for example, in [`app.c`](https://github.com/KushagraKarira/Debloat/blob/master/app.c) or [packages.ini](https://github.com/KushagraKarira/Debloat/blob/master/packages.ini)) and test building and running the app locally.
-3. Commit your changes with a clear, descriptive message and open a Pull Request against `master`.
+4. Open a Pull Request against `master`. CI will automatically validate `packages.ini` and build/test both `x86_64` and `aarch64`.
 
-### 4. Documentation & Community Support
+### 3. Report Bugs or Request Features
 
-- Improve the user guide and setup instructions in [`README.md`](https://github.com/KushagraKarira/Debloat/blob/master/README.md) or help with the project website.
-- Answer questions and help other users troubleshoot in [Issues](https://github.com/KushagraKarira/Debloat/issues) and [Discussions](https://github.com/KushagraKarira/Debloat/discussions).
+Open an [Issue](https://github.com/KushagraKarira/Debloat/issues) with your Linux distro/arch, `adb` version, Android device model/version, and steps to reproduce (or output from `debloater --devices` / the **Debug** tab).
 
 ## License
 
-By contributing to this repository, you agree that your contributions will be licensed under the [GNU General Public License v3.0](https://github.com/KushagraKarira/Debloat/blob/master/LICENSE).
+By contributing, you agree that your contributions are licensed under the [GNU General Public License v3.0](https://github.com/KushagraKarira/Debloat/blob/master/LICENSE).

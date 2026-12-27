@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>com.KushagraKarira.Debloat</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-or-later</project_license>
+  <name>Android Debloater</name>
+  <summary>Remove ads, bloatware, and unwanted apps from Android devices using ADB</summary>
+  <description>
+    <p>
+      Android Debloater is a native Linux desktop and terminal utility built in C with GTK4
+      and Libadwaita. It uses ADB (Android Debug Bridge) to safely uninstall or disable
+      pre-installed bloatware without requiring root access.
+    </p>
+    <ul>
+      <li>Automatic device, model, Android version, and OEM detection</li>
+      <li>All Bloat smart view across 800+ curated and deduplicated packages</li>
+      <li>Filter chips (Safe, Ads, Telemetry, Store, Carrier, AI, Cloud, Gaming, Social, Legacy)</li>
+      <li>Respects disable-only system packages and offers Disable Only mode</li>
+      <li>Built-in Wireless ADB pairing and connection dialog (Android 11+)</li>
+      <li>Automatic background packages.ini updates with offline fallback</li>
+      <li>Headless CLI mode for scripts and SSH sessions</li>
+      <li>Persistent per-device Undo history shared between GUI and CLI</li>
+    </ul>
+  </description>
+  <launchable type="desktop-id">com.KushagraKarira.Debloat.desktop</launchable>
+  <url type="homepage">https://github.com/KushagraKarira/Debloat</url>
+  <url type="bugtracker">https://github.com/KushagraKarira/Debloat/issues</url>
+  <developer id="com.KushagraKarira">
+    <name>Kushagra Karira</name>
+  </developer>
+  <content_rating type="oars-1.1" />
+  <provides>
+    <binary>debloater</binary>
+  </provides>
+  <releases>
+    <release version="2.0.0" date="2026-12-27">
+      <description>
+        <p>Modularized architecture, headless CLI mode, Wireless ADB, filter chips, All Bloat view, deduplicated packages.ini with auto-fetch, and multi-arch Linux releases.</p>
+      </description>
+    </release>
+  </releases>
+</component>
