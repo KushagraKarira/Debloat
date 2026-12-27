@@ -15,7 +15,7 @@ Expanding coverage across Android manufacturers and carriers is one of the faste
    ```bash
    adb shell pm list packages
    ```
-3. Open a new [Issue](https://github.com/KushagraKarira/Debloat/issues) with your **device model**, **Android/UI version**, and the **package list** (noting any known bloatware or adware packages), or submit a Pull Request updating [packages.ini](https://www.google.com/search?q=https://github.com/KushagraKarira/Debloat/blob/master/packages.ini) with appropriate risk levels (`Safe` or `Caution`).
+3. Open a new [Issue](https://github.com/KushagraKarira/Debloat/issues) with your **device model**, **Android/UI version**, and the **package list** (noting any known bloatware or adware packages), or submit a Pull Request updating [packages.ini](https://github.com/KushagraKarira/Debloat/blob/master/packages.ini) with appropriate risk levels (`Safe` or `Caution`).
 
 ### 2. Report Bugs or Request Features
 
@@ -28,7 +28,7 @@ Expanding coverage across Android manufacturers and carriers is one of the faste
    ```bash
    git checkout -b fix/your-branch-name
    ```
-2. Make your changes (for example, in [`app.c`](https://github.com/KushagraKarira/Debloat/blob/master/app.c) or [packages.ini](https://www.google.com/search?q=https://github.com/KushagraKarira/Debloat/blob/master/packages.ini)) and test building and running the app locally.
+2. Make your changes (for example, in [`app.c`](https://github.com/KushagraKarira/Debloat/blob/master/app.c) or [packages.ini](https://github.com/KushagraKarira/Debloat/blob/master/packages.ini)) and test building and running the app locally.
 3. Commit your changes with a clear, descriptive message and open a Pull Request against `master`.
 
 ### 4. Documentation & Community Support

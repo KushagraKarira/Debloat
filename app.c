@@ -4,6 +4,10 @@
 #include <gio/gio.h>
 #include <sys/wait.h>
 
+#ifndef APP_VERSION
+#define APP_VERSION "1.0.0"
+#endif
+
 // --- STRUCTS AND DATA MANAGEMENT ---
 
 typedef enum {
@@ -14,6 +18,8 @@ typedef enum {
 typedef struct {
     gchar *package_name;
     gchar *display_name;
+    gchar *description;
+    gchar *flags;
     RiskLevel risk;
     gboolean is_selected;
     gboolean is_installed_on_device;
@@ -26,6 +32,11 @@ typedef struct {
 
 typedef struct {
     AdwApplicationWindow *window;
+    GtkWidget *toast_overlay;
+    GtkWidget *split_view;
+    AdwNavigationPage *content_page;
+    GtkWidget *content_title_label;
+    GtkWidget *view_switcher_bar;
     GtkWidget *device_list_box;
     GtkWidget *app_list_box;
     GtkWidget *action_bar;
@@ -33,9 +44,12 @@ typedef struct {
     GtkWidget *status_label;
     GtkWidget *search_entry;
     GtkWidget *installed_only_toggle;
+    GtkWidget *select_all_button;
+    GtkWidget *deselect_all_button;
 
     // ADB Device selection
     GtkWidget *device_dropdown;
+    GtkWidget *refresh_button;
     GtkStringList *device_model;
     GtkWidget *device_status_label;
 
@@ -45,6 +59,8 @@ typedef struct {
     GKeyFile *packages_key_file;
     GList *app_list;
     GHashTable *installed_packages_set; // gchar* package_name -> GINT_TO_POINTER(1)
+    guint device_generation;
+    guint undo_generation;
 
     // "Undo" page state
     GList *uninstalled_app_list;
@@ -62,6 +78,7 @@ typedef struct {
     gint debloat_done;
     gint debloat_success;
     gint debloat_failed;
+    GString *debloat_error_log;
 } AppState;
 
 static AppState *app_state = NULL;
@@ -84,6 +101,7 @@ static void load_undo_state_for_device(AppState *state);
 static void refresh_app_install_badges(AppState *state);
 static void on_search_changed(GtkSearchEntry *entry, AppState *state);
 static void start_next_debloat_item(AppState *state);
+static void show_toast(AppState *state, const gchar *message);
 
 // --- PACKAGE DATA LOADER (packages.ini) ---
 
@@ -165,7 +183,7 @@ static void load_packages_ini(AppState *state) {
         g_free(path);
     }
 
-    GBytes *embedded = g_resources_lookup_data("/com/gemini/debloater/packages.ini", G_RESOURCE_LOOKUP_FLAGS_NONE, &error);
+    GBytes *embedded = g_resources_lookup_data("/com/KushagraKarira/debloater/packages.ini", G_RESOURCE_LOOKUP_FLAGS_NONE, &error);
     if (embedded) {
         if (g_key_file_load_from_bytes(kf, embedded, G_KEY_FILE_NONE, &error)) {
             state->packages_key_file = kf;
@@ -189,6 +207,8 @@ static void app_item_free(AppItem *item) {
     if (!item) return;
     g_free(item->package_name);
     g_free(item->display_name);
+    g_free(item->description);
+    g_free(item->flags);
     g_free(item->action_taken);
     g_free(item);
 }
@@ -232,12 +252,35 @@ static void save_undo_state_for_device(AppState *state) {
 }
 
 static void clear_uninstalled_list_ui_and_data(AppState *state) {
+    state->undo_generation++;
     GtkListBoxRow *row;
     while ((row = gtk_list_box_get_row_at_index(GTK_LIST_BOX(state->uninstalled_list_box), 0))) {
         gtk_list_box_remove(GTK_LIST_BOX(state->uninstalled_list_box), GTK_WIDGET(row));
     }
     g_list_free_full(state->uninstalled_app_list, (GDestroyNotify)app_item_free);
     state->uninstalled_app_list = NULL;
+}
+
+static void show_toast(AppState *state, const gchar *message) {
+    if (!state || !state->toast_overlay || !message) return;
+    AdwToast *toast = adw_toast_new(message);
+    adw_toast_overlay_add_toast(ADW_TOAST_OVERLAY(state->toast_overlay), toast);
+}
+
+static gboolean is_item_selected_and_visible(const AppItem *item) {
+    return item && item->is_selected && item->main_list_row != NULL &&
+           gtk_widget_get_visible(item->main_list_row);
+}
+
+static void set_debloat_controls_sensitive(AppState *state, gboolean sensitive) {
+    if (state->device_dropdown) gtk_widget_set_sensitive(state->device_dropdown, sensitive);
+    if (state->refresh_button) gtk_widget_set_sensitive(state->refresh_button, sensitive);
+    if (state->device_list_box) gtk_widget_set_sensitive(state->device_list_box, sensitive);
+    if (state->app_list_box) gtk_widget_set_sensitive(state->app_list_box, sensitive);
+    if (state->search_entry) gtk_widget_set_sensitive(state->search_entry, sensitive);
+    if (state->installed_only_toggle) gtk_widget_set_sensitive(state->installed_only_toggle, sensitive);
+    if (state->select_all_button) gtk_widget_set_sensitive(state->select_all_button, sensitive);
+    if (state->deselect_all_button) gtk_widget_set_sensitive(state->deselect_all_button, sensitive);
 }
 
 static void load_undo_state_for_device(AppState *state) {
@@ -283,23 +326,26 @@ static void load_undo_state_for_device(AppState *state) {
 
 static void update_action_bar_visibility(AppState *state) {
     if (state->is_debloating) {
-        gtk_widget_set_visible(state->action_bar, TRUE);
+        gtk_action_bar_set_revealed(GTK_ACTION_BAR(state->action_bar), TRUE);
         gtk_widget_set_sensitive(state->debloat_button, FALSE);
+        set_debloat_controls_sensitive(state, FALSE);
         return;
     }
+
+    set_debloat_controls_sensitive(state, TRUE);
 
     gint selected_count = 0;
     for (GList *l = state->app_list; l != NULL; l = l->next) {
         AppItem *item = (AppItem *)l->data;
-        if (item->is_selected) {
+        if (is_item_selected_and_visible(item)) {
             selected_count++;
         }
     }
 
     if (selected_count > 0 && state->selected_device_id != NULL) {
-        gtk_widget_set_visible(state->action_bar, TRUE);
+        gtk_action_bar_set_revealed(GTK_ACTION_BAR(state->action_bar), TRUE);
         gchar *label_text = g_strdup_printf(
-            "Ready to remove %d app(s) on '%s'.",
+            "%d app(s) selected on %s",
             selected_count,
             state->selected_device_id
         );
@@ -307,15 +353,28 @@ static void update_action_bar_visibility(AppState *state) {
         g_free(label_text);
         gtk_widget_set_sensitive(state->debloat_button, TRUE);
     } else if (state->selected_device_id == NULL) {
-        gtk_widget_set_visible(state->action_bar, FALSE);
+        gtk_action_bar_set_revealed(GTK_ACTION_BAR(state->action_bar), FALSE);
     } else {
-        gtk_widget_set_visible(state->action_bar, TRUE);
+        gtk_action_bar_set_revealed(GTK_ACTION_BAR(state->action_bar), TRUE);
         gtk_label_set_text(GTK_LABEL(state->status_label), "Select apps from the list to remove.");
         gtk_widget_set_sensitive(state->debloat_button, FALSE);
     }
 }
 
 // --- ASYNC ADB RUNNER HELPER ---
+
+typedef struct {
+    gint exit_status; // Raw wait status from g_subprocess_get_status()
+    gchar *stdout_str;
+    gchar *stderr_str;
+} AdbResult;
+
+static void adb_result_free(AdbResult *res) {
+    if (!res) return;
+    g_free(res->stdout_str);
+    g_free(res->stderr_str);
+    g_free(res);
+}
 
 typedef struct {
     GTask *task;
@@ -332,18 +391,16 @@ static void on_subprocess_communicated(GObject *source_object, GAsyncResult *res
     g_subprocess_communicate_utf8_finish(proc, res, &stdout_buf, &stderr_buf, &error);
     if (error) {
         g_task_return_error(ctx->task, error);
+        g_free(stdout_buf);
+        g_free(stderr_buf);
     } else {
-        gchar *combined = g_strdup_printf(
-            "%d\n%s\x1e%s",
-            g_subprocess_get_exit_status(proc),
-            stdout_buf ? stdout_buf : "",
-            stderr_buf ? stderr_buf : ""
-        );
-        g_task_return_pointer(ctx->task, combined, g_free);
+        AdbResult *result = g_new0(AdbResult, 1);
+        result->exit_status = g_subprocess_get_status(proc);
+        result->stdout_str = stdout_buf ? stdout_buf : g_strdup("");
+        result->stderr_str = stderr_buf ? stderr_buf : g_strdup("");
+        g_task_return_pointer(ctx->task, result, (GDestroyNotify)adb_result_free);
     }
 
-    g_free(stdout_buf);
-    g_free(stderr_buf);
     g_object_unref(ctx->task);
     g_object_unref(proc);
     g_free(ctx);
@@ -382,23 +439,21 @@ static gboolean parse_adb_result(
     GError **error
 ) {
     (void)source_object;
-    gchar *packed = g_task_propagate_pointer(G_TASK(res), error);
-    if (!packed) return FALSE;
+    AdbResult *result = g_task_propagate_pointer(G_TASK(res), error);
+    if (!result) return FALSE;
 
-    gchar *sep = strchr(packed, '\x1e');
-    gchar *nl = strchr(packed, '\n');
-    if (out_exit_status && nl) {
-        *out_exit_status = atoi(packed);
+    if (out_exit_status) {
+        *out_exit_status = result->exit_status;
     }
-    if (sep && nl && sep > nl) {
-        *sep = '\0';
-        if (out_stdout) *out_stdout = g_strdup(nl + 1);
-        if (out_stderr) *out_stderr = g_strdup(sep + 1);
-    } else {
-        if (out_stdout) *out_stdout = g_strdup(packed);
-        if (out_stderr) *out_stderr = g_strdup("");
+    if (out_stdout) {
+        *out_stdout = result->stdout_str;
+        result->stdout_str = NULL;
     }
-    g_free(packed);
+    if (out_stderr) {
+        *out_stderr = result->stderr_str;
+        result->stderr_str = NULL;
+    }
+    adb_result_free(result);
     return TRUE;
 }
 
@@ -437,9 +492,10 @@ static void on_about_clicked(GtkButton *button, GtkWindow *parent) {
     (void)button;
     AdwDialog *dialog = adw_about_dialog_new();
     adw_about_dialog_set_application_name(ADW_ABOUT_DIALOG(dialog), "Android Debloater");
-    adw_about_dialog_set_version(ADW_ABOUT_DIALOG(dialog), "0.8.0 (Libadwaita)");
+    adw_about_dialog_set_version(ADW_ABOUT_DIALOG(dialog), APP_VERSION " (Libadwaita)");
     adw_about_dialog_set_developer_name(ADW_ABOUT_DIALOG(dialog), "Kushagra Karira");
     adw_about_dialog_set_copyright(ADW_ABOUT_DIALOG(dialog), "GPL-3.0 2019-2026 Kushagra Karira");
+    adw_about_dialog_set_license_type(ADW_ABOUT_DIALOG(dialog), GTK_LICENSE_GPL_3_0);
     adw_about_dialog_set_comments(ADW_ABOUT_DIALOG(dialog), "A GTK4/Libadwaita application for debloating Android devices using ADB.");
     adw_about_dialog_set_website(ADW_ABOUT_DIALOG(dialog), "https://kushagrakarira.com");
     adw_about_dialog_set_issue_url(ADW_ABOUT_DIALOG(dialog), "https://github.com/KushagraKarira/Debloat/issues");
@@ -501,10 +557,16 @@ static void on_search_changed(GtkSearchEntry *entry, AppState *state) {
         if (visible && strlen(lower_search) > 0) {
             gchar *lower_display = g_utf8_strdown(item->display_name, -1);
             gchar *lower_pkg = g_utf8_strdown(item->package_name, -1);
+            gchar *lower_desc = item->description ? g_utf8_strdown(item->description, -1) : NULL;
+            gchar *lower_flags = item->flags ? g_utf8_strdown(item->flags, -1) : NULL;
             visible = (strstr(lower_display, lower_search) != NULL) ||
-                      (strstr(lower_pkg, lower_search) != NULL);
+                      (strstr(lower_pkg, lower_search) != NULL) ||
+                      (lower_desc && strstr(lower_desc, lower_search) != NULL) ||
+                      (lower_flags && strstr(lower_flags, lower_search) != NULL);
             g_free(lower_display);
             g_free(lower_pkg);
+            g_free(lower_desc);
+            g_free(lower_flags);
         }
 
         gtk_widget_set_visible(item->main_list_row, visible);
@@ -521,6 +583,10 @@ static void on_device_selected(GtkListBox *list_box, GtkListBoxRow *row, AppStat
     const gchar *manufacturer_id = (const gchar *)g_object_get_data(G_OBJECT(row), "device-id");
     if (!manufacturer_id) return;
 
+    if (state->split_view) {
+        adw_navigation_split_view_set_show_content(ADW_NAVIGATION_SPLIT_VIEW(state->split_view), TRUE);
+    }
+
     if (g_strcmp0(state->selected_manufacturer_id, manufacturer_id) == 0) {
         return;
     }
@@ -528,17 +594,34 @@ static void on_device_selected(GtkListBox *list_box, GtkListBoxRow *row, AppStat
     g_free(state->selected_manufacturer_id);
     state->selected_manufacturer_id = g_strdup(manufacturer_id);
 
-    gtk_widget_set_visible(state->action_bar, FALSE);
+    if (state->content_page) {
+        adw_navigation_page_set_title(state->content_page, manufacturer_id);
+    }
+    if (state->content_title_label) {
+        gtk_label_set_text(GTK_LABEL(state->content_title_label), manufacturer_id);
+    }
+
+    gtk_action_bar_set_revealed(GTK_ACTION_BAR(state->action_bar), FALSE);
     update_app_list(state);
 }
 
+typedef struct {
+    AppState *state;
+    guint generation;
+} DeviceReqCtx;
+
 static void on_manufacturer_detected_done(GObject *source, GAsyncResult *res, gpointer user_data) {
-    AppState *state = (AppState *)user_data;
+    DeviceReqCtx *req = (DeviceReqCtx *)user_data;
+    AppState *state = req->state;
+    guint req_gen = req->generation;
+    g_free(req);
+
     gchar *stdout_str = NULL;
     gchar *stderr_str = NULL;
     GError *error = NULL;
 
-    if (parse_adb_result(source, res, NULL, &stdout_str, &stderr_str, &error) && stdout_str) {
+    if (parse_adb_result(source, res, NULL, &stdout_str, &stderr_str, &error) && stdout_str &&
+        req_gen == state->device_generation) {
         gchar *mfg = g_strstrip(g_ascii_strdown(stdout_str, -1));
         const gchar *matched_id = NULL;
 
@@ -583,10 +666,13 @@ static void on_manufacturer_detected_done(GObject *source, GAsyncResult *res, gp
 
 static void detect_and_select_manufacturer_async(AppState *state) {
     if (!state->selected_device_id) return;
+    DeviceReqCtx *req = g_new0(DeviceReqCtx, 1);
+    req->state = state;
+    req->generation = state->device_generation;
     const gchar *argv[] = {
         "adb", "-s", state->selected_device_id, "shell", "getprop", "ro.product.manufacturer", NULL
     };
-    run_adb_async(argv, on_manufacturer_detected_done, state);
+    run_adb_async(argv, on_manufacturer_detected_done, req);
 }
 
 static void refresh_app_install_badges(AppState *state) {
@@ -601,6 +687,12 @@ static void refresh_app_install_badges(AppState *state) {
                     GTK_LABEL(item->install_badge),
                     item->is_installed_on_device ? "Installed" : "Not found"
                 );
+                gtk_widget_remove_css_class(item->install_badge, "badge-installed");
+                gtk_widget_remove_css_class(item->install_badge, "badge-missing");
+                gtk_widget_add_css_class(
+                    item->install_badge,
+                    item->is_installed_on_device ? "badge-installed" : "badge-missing"
+                );
                 gtk_widget_set_visible(item->install_badge, TRUE);
             }
         } else {
@@ -614,12 +706,17 @@ static void refresh_app_install_badges(AppState *state) {
 }
 
 static void on_installed_packages_queried(GObject *source, GAsyncResult *res, gpointer user_data) {
-    AppState *state = (AppState *)user_data;
+    DeviceReqCtx *req = (DeviceReqCtx *)user_data;
+    AppState *state = req->state;
+    guint req_gen = req->generation;
+    g_free(req);
+
     gchar *stdout_str = NULL;
     gchar *stderr_str = NULL;
     GError *error = NULL;
 
-    if (parse_adb_result(source, res, NULL, &stdout_str, &stderr_str, &error) && stdout_str) {
+    if (parse_adb_result(source, res, NULL, &stdout_str, &stderr_str, &error) && stdout_str &&
+        req_gen == state->device_generation) {
         if (state->installed_packages_set) {
             g_hash_table_destroy(state->installed_packages_set);
         }
@@ -654,23 +751,51 @@ static void query_installed_packages_async(AppState *state) {
         return;
     }
 
+    DeviceReqCtx *req = g_new0(DeviceReqCtx, 1);
+    req->state = state;
+    req->generation = state->device_generation;
     const gchar *argv[] = {
         "adb", "-s", state->selected_device_id, "shell", "pm", "list", "packages", "--user", "0", NULL
     };
-    run_adb_async(argv, on_installed_packages_queried, state);
+    run_adb_async(argv, on_installed_packages_queried, req);
 }
 
 static void on_adb_devices_populated(GObject *source, GAsyncResult *res, gpointer user_data) {
     AppState *state = (AppState *)user_data;
     gchar *stdout_str = NULL;
     gchar *stderr_str = NULL;
+    gint exit_status = 0;
     GError *error = NULL;
     gint devices_found = 0;
     gint unauthorized_found = 0;
+    gint offline_found = 0;
 
-    if (!parse_adb_result(source, res, NULL, &stdout_str, &stderr_str, &error)) {
-        gtk_label_set_text(GTK_LABEL(state->device_status_label), "Error: 'adb' command not found in PATH.");
+    if (!parse_adb_result(source, res, &exit_status, &stdout_str, &stderr_str, &error)) {
+        if (error && g_error_matches(error, G_SPAWN_ERROR, G_SPAWN_ERROR_NOENT)) {
+            gtk_label_set_text(GTK_LABEL(state->device_status_label), "Error: 'adb' command not found in PATH.");
+        } else {
+            gchar *err_msg = g_strdup_printf(
+                "Error running adb: %s",
+                (error && error->message) ? error->message : "unknown error"
+            );
+            gtk_label_set_text(GTK_LABEL(state->device_status_label), err_msg);
+            g_free(err_msg);
+        }
         if (error) g_error_free(error);
+        g_free(stdout_str);
+        g_free(stderr_str);
+        return;
+    }
+
+    if (!WIFEXITED(exit_status) || WEXITSTATUS(exit_status) != 0) {
+        const gchar *err_detail = stderr_str ? g_strstrip(stderr_str) : "";
+        gchar *err_msg = g_strdup_printf(
+            "ADB failed%s%s",
+            *err_detail ? ": " : ".",
+            *err_detail ? err_detail : ""
+        );
+        gtk_label_set_text(GTK_LABEL(state->device_status_label), err_msg);
+        g_free(err_msg);
         g_free(stdout_str);
         g_free(stderr_str);
         return;
@@ -689,6 +814,8 @@ static void on_adb_devices_populated(GObject *source, GAsyncResult *res, gpointe
                     devices_found++;
                 } else if (g_strcmp0(device_state, "unauthorized") == 0) {
                     unauthorized_found++;
+                } else if (g_strcmp0(device_state, "offline") == 0) {
+                    offline_found++;
                 }
             }
             g_strfreev(parts);
@@ -701,6 +828,8 @@ static void on_adb_devices_populated(GObject *source, GAsyncResult *res, gpointe
         status_msg = g_strdup_printf("Found %d authorized device(s). Select one to begin.", devices_found);
     } else if (unauthorized_found > 0) {
         status_msg = g_strdup_printf("Found %d unauthorized device(s). Allow USB Debugging on phone.", unauthorized_found);
+    } else if (offline_found > 0) {
+        status_msg = g_strdup_printf("Found %d offline device(s). Reconnect USB cable and refresh.", offline_found);
     } else {
         status_msg = g_strdup("No devices found. Connect via USB and refresh.");
     }
@@ -713,6 +842,7 @@ static void on_adb_devices_populated(GObject *source, GAsyncResult *res, gpointe
 }
 
 static void populate_adb_devices_async(AppState *state) {
+    state->device_generation++;
     gtk_label_set_text(GTK_LABEL(state->device_status_label), "Refreshing device list...");
 
     guint n_items = g_list_model_get_n_items(G_LIST_MODEL(state->device_model));
@@ -739,6 +869,7 @@ static void on_adb_device_selected(GtkDropDown *dropdown, GParamSpec *pspec, App
     (void)pspec;
     guint pos = gtk_drop_down_get_selected(dropdown);
 
+    state->device_generation++;
     g_free(state->selected_device_id);
     state->selected_device_id = NULL;
 
@@ -771,30 +902,64 @@ typedef struct {
     GtkButton *button;
     AppItem *item;
     AppState *state;
+    guint undo_generation;
 } ReinstallCtx;
 
 static void on_restore_enable_done(GObject *source, GAsyncResult *res, gpointer user_data) {
     ReinstallCtx *ctx = (ReinstallCtx *)user_data;
     gchar *stdout_str = NULL;
     gchar *stderr_str = NULL;
+    gint exit_status = 0;
     GError *error = NULL;
     gboolean ok = FALSE;
 
-    if (parse_adb_result(source, res, NULL, &stdout_str, &stderr_str, &error) && stdout_str) {
+    gboolean ran = parse_adb_result(source, res, &exit_status, &stdout_str, &stderr_str, &error);
+
+    if (ctx->undo_generation != ctx->state->undo_generation) {
+        if (error) g_error_free(error);
+        g_free(stdout_str);
+        g_free(stderr_str);
+        g_free(ctx);
+        return;
+    }
+
+    if (ran && stdout_str) {
         gchar *s = g_strstrip(stdout_str);
-        if (g_str_has_prefix(s, "Package") || g_str_has_prefix(s, "Enabled")) {
+        gboolean looks_failed = (strstr(s, "doesn't exist") != NULL) ||
+                                (g_ascii_strncasecmp(s, "Failure", 7) == 0) ||
+                                (g_ascii_strncasecmp(s, "Error", 5) == 0);
+        if (!looks_failed &&
+            (g_str_has_prefix(s, "Package") ||
+             g_str_has_prefix(s, "Enabled") ||
+             strstr(s, "installed for user") != NULL ||
+             (WIFEXITED(exit_status) && WEXITSTATUS(exit_status) == 0 &&
+              (!stderr_str || *g_strstrip(stderr_str) == '\0')))) {
             ok = TRUE;
         }
     }
 
     if (ok) {
+        gchar *msg = g_strdup_printf("Restored %s", ctx->item->display_name);
         gtk_list_box_remove(GTK_LIST_BOX(ctx->state->uninstalled_list_box), ctx->item->uninstalled_list_row);
         ctx->state->uninstalled_app_list = g_list_remove(ctx->state->uninstalled_app_list, ctx->item);
         save_undo_state_for_device(ctx->state);
         query_installed_packages_async(ctx->state);
         app_item_free(ctx->item);
+        show_toast(ctx->state, msg);
+        g_free(msg);
     } else {
         gtk_widget_set_sensitive(GTK_WIDGET(ctx->button), TRUE);
+        const gchar *reason = "unknown error";
+        if (error && error->message && *error->message) {
+            reason = error->message;
+        } else if (stderr_str && *g_strstrip(stderr_str)) {
+            reason = stderr_str;
+        } else if (stdout_str && *g_strstrip(stdout_str)) {
+            reason = stdout_str;
+        }
+        gchar *msg = g_strdup_printf("Failed to restore %s: %s", ctx->item->package_name, reason);
+        show_toast(ctx->state, msg);
+        g_free(msg);
     }
 
     if (error) g_error_free(error);
@@ -811,6 +976,7 @@ static void on_reinstall_clicked(GtkButton *button, AppItem *item) {
     ctx->button = button;
     ctx->item = item;
     ctx->state = app_state;
+    ctx->undo_generation = app_state->undo_generation;
 
     if (g_strcmp0(item->action_taken, "disabled") == 0) {
         const gchar *argv[] = {
@@ -821,45 +987,33 @@ static void on_reinstall_clicked(GtkButton *button, AppItem *item) {
     } else {
         const gchar *argv[] = {
             "adb", "-s", app_state->selected_device_id,
-            "shell", "cmd", "package", "install-existing", item->package_name, NULL
+            "shell", "cmd", "package", "install-existing", "--user", "0", item->package_name, NULL
         };
         run_adb_async(argv, on_restore_enable_done, ctx);
     }
 }
 
 static void add_row_to_uninstalled_list(AppState *state, AppItem *item) {
-    GtkWidget *row = gtk_list_box_row_new();
-    GtkWidget *hbox = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
-    gtk_widget_set_margin_start(hbox, 12);
-    gtk_widget_set_margin_end(hbox, 12);
-    gtk_widget_set_margin_top(hbox, 8);
-    gtk_widget_set_margin_bottom(hbox, 8);
+    GtkWidget *row = adw_action_row_new();
+    adw_preferences_row_set_use_markup(ADW_PREFERENCES_ROW(row), FALSE);
+    adw_preferences_row_set_title(ADW_PREFERENCES_ROW(row), item->display_name);
 
-    GtkWidget *vbox = gtk_box_new(GTK_ORIENTATION_VERTICAL, 2);
-    GtkWidget *display_label = gtk_label_new(item->display_name);
     gchar *sub = g_strdup_printf("%s  •  %s",
         item->package_name,
         g_strcmp0(item->action_taken, "disabled") == 0 ? "Disabled" : "Uninstalled"
     );
-    GtkWidget *package_label = gtk_label_new(sub);
+    adw_action_row_set_subtitle(ADW_ACTION_ROW(row), sub);
+    adw_action_row_set_subtitle_lines(ADW_ACTION_ROW(row), 1);
     g_free(sub);
 
-    gtk_label_set_xalign(GTK_LABEL(display_label), 0.0);
-    gtk_label_set_xalign(GTK_LABEL(package_label), 0.0);
-    gtk_widget_add_css_class(package_label, "caption");
-    gtk_widget_set_opacity(package_label, 0.75);
-
-    gtk_box_append(GTK_BOX(vbox), display_label);
-    gtk_box_append(GTK_BOX(vbox), package_label);
-    gtk_widget_set_hexpand(vbox, TRUE);
+    GtkWidget *icon = gtk_image_new_from_icon_name("package-x-generic-symbolic");
+    adw_action_row_add_prefix(ADW_ACTION_ROW(row), icon);
 
     GtkWidget *reinstall_button = gtk_button_new_with_label("Restore");
+    gtk_widget_set_valign(reinstall_button, GTK_ALIGN_CENTER);
     gtk_widget_add_css_class(reinstall_button, "suggested-action");
     g_signal_connect(reinstall_button, "clicked", G_CALLBACK(on_reinstall_clicked), item);
-
-    gtk_box_append(GTK_BOX(hbox), vbox);
-    gtk_box_append(GTK_BOX(hbox), reinstall_button);
-    gtk_list_box_row_set_child(GTK_LIST_BOX_ROW(row), hbox);
+    adw_action_row_add_suffix(ADW_ACTION_ROW(row), reinstall_button);
 
     item->uninstalled_list_row = row;
     gtk_list_box_append(GTK_LIST_BOX(state->uninstalled_list_box), row);
@@ -886,6 +1040,18 @@ static void finish_debloat_item_success(AppState *state, AppItem *item, const gc
     }
 }
 
+static void record_debloat_failure(AppState *state, const gchar *pkg, const gchar *reason) {
+    if (!state->debloat_error_log) {
+        state->debloat_error_log = g_string_new("");
+    }
+    g_string_append_printf(
+        state->debloat_error_log,
+        "• %s: %s\n",
+        pkg,
+        (reason && *reason) ? reason : "unknown error"
+    );
+}
+
 static void on_disable_fallback_done(GObject *source, GAsyncResult *res, gpointer user_data) {
     DebloatStepCtx *ctx = (DebloatStepCtx *)user_data;
     AppState *state = ctx->state;
@@ -907,6 +1073,15 @@ static void on_disable_fallback_done(GObject *source, GAsyncResult *res, gpointe
         finish_debloat_item_success(state, item, "disabled");
     } else {
         state->debloat_failed++;
+        const gchar *reason = "uninstall and disable both failed";
+        if (error && error->message && *error->message) {
+            reason = error->message;
+        } else if (stderr_str && *g_strstrip(stderr_str)) {
+            reason = stderr_str;
+        } else if (stdout_str && *g_strstrip(stdout_str)) {
+            reason = stdout_str;
+        }
+        record_debloat_failure(state, item->package_name, reason);
     }
 
     if (error) g_error_free(error);
@@ -935,6 +1110,7 @@ static void on_uninstall_step_done(GObject *source, GAsyncResult *res, gpointer 
     }
 
     if (error) {
+        record_debloat_failure(state, item->package_name, error->message);
         g_error_free(error);
         g_free(stdout_str);
         g_free(stderr_str);
@@ -975,6 +1151,15 @@ static void start_next_debloat_item(AppState *state) {
             state->debloat_failed
         );
         gtk_label_set_text(GTK_LABEL(state->status_label), done_msg);
+        show_toast(state, done_msg);
+
+        if (state->debloat_failed > 0 && state->debloat_error_log && state->debloat_error_log->len > 0) {
+            AdwDialog *err_dialog = adw_alert_dialog_new(done_msg, state->debloat_error_log->str);
+            adw_alert_dialog_add_response(ADW_ALERT_DIALOG(err_dialog), "ok", "Close");
+            adw_alert_dialog_set_default_response(ADW_ALERT_DIALOG(err_dialog), "ok");
+            adw_alert_dialog_choose(ADW_ALERT_DIALOG(err_dialog), GTK_WIDGET(state->window), NULL, NULL, NULL);
+        }
+
         g_free(done_msg);
         update_action_bar_visibility(state);
         return;
@@ -1009,17 +1194,20 @@ static void begin_confirmed_debloat(AppState *state) {
     if (state->is_debloating || !state->selected_device_id) return;
 
     GList *queue = NULL;
-    gint caution_count = 0;
     for (GList *l = state->app_list; l != NULL; l = l->next) {
         AppItem *item = (AppItem *)l->data;
-        if (item->is_selected) {
+        if (is_item_selected_and_visible(item)) {
             queue = g_list_append(queue, item);
-            if (item->risk == RISK_CAUTION) caution_count++;
         }
     }
 
     if (!queue) return;
-    (void)caution_count;
+
+    if (!state->debloat_error_log) {
+        state->debloat_error_log = g_string_new("");
+    } else {
+        g_string_truncate(state->debloat_error_log, 0);
+    }
 
     state->is_debloating = TRUE;
     state->pending_debloat_queue = queue;
@@ -1028,8 +1216,9 @@ static void begin_confirmed_debloat(AppState *state) {
     state->debloat_success = 0;
     state->debloat_failed = 0;
 
-    gtk_widget_set_visible(state->action_bar, TRUE);
+    gtk_action_bar_set_revealed(GTK_ACTION_BAR(state->action_bar), TRUE);
     gtk_widget_set_sensitive(state->debloat_button, FALSE);
+    set_debloat_controls_sensitive(state, FALSE);
     start_next_debloat_item(state);
 }
 
@@ -1050,7 +1239,7 @@ static void on_debloat_clicked(GtkButton *button, AppState *state) {
     gint caution_count = 0;
     for (GList *l = state->app_list; l != NULL; l = l->next) {
         AppItem *item = (AppItem *)l->data;
-        if (item->is_selected) {
+        if (is_item_selected_and_visible(item)) {
             count++;
             if (item->risk == RISK_CAUTION) caution_count++;
         }
@@ -1185,9 +1374,35 @@ static void on_run_debug_command_clicked(GtkButton *button, AppState *state) {
     g_strfreev(user_cmd_parts);
 }
 
-static void on_stack_page_changed(GtkStack *stack, GParamSpec *pspec, AppState *state) {
+static void on_sidebar_back_clicked(GtkButton *button, AppState *state) {
+    (void)button;
+    if (state->split_view) {
+        adw_navigation_split_view_set_show_content(ADW_NAVIGATION_SPLIT_VIEW(state->split_view), FALSE);
+    }
+}
+
+static void on_debug_entry_activated(AdwEntryRow *entry, AppState *state) {
+    (void)entry;
+    on_run_debug_command_clicked(NULL, state);
+}
+
+static void on_welcome_action(GSimpleAction *action, GVariant *parameter, gpointer user_data) {
+    (void)action;
+    (void)parameter;
+    AppState *state = (AppState *)user_data;
+    show_welcome_dialog(GTK_WINDOW(state->window));
+}
+
+static void on_about_action(GSimpleAction *action, GVariant *parameter, gpointer user_data) {
+    (void)action;
+    (void)parameter;
+    AppState *state = (AppState *)user_data;
+    on_about_clicked(NULL, GTK_WINDOW(state->window));
+}
+
+static void on_stack_page_changed(AdwViewStack *stack, GParamSpec *pspec, AppState *state) {
     (void)pspec;
-    const gchar *visible_name = gtk_stack_get_visible_child_name(stack);
+    const gchar *visible_name = adw_view_stack_get_visible_child_name(stack);
     gboolean on_debloat = (g_strcmp0(visible_name, "debloat") == 0);
     if (state->search_entry) {
         gtk_search_entry_set_key_capture_widget(
@@ -1195,6 +1410,55 @@ static void on_stack_page_changed(GtkStack *stack, GParamSpec *pspec, AppState *
             on_debloat ? GTK_WIDGET(state->window) : NULL
         );
     }
+}
+
+static void load_app_css(void) {
+    static const gchar *css =
+        ".badge-pill {\n"
+        "  border-radius: 999px;\n"
+        "  padding: 2px 9px;\n"
+        "  font-weight: 600;\n"
+        "  font-size: 0.78em;\n"
+        "}\n"
+        ".badge-safe {\n"
+        "  background-color: alpha(@success_color, 0.16);\n"
+        "  color: @success_color;\n"
+        "}\n"
+        ".badge-caution {\n"
+        "  background-color: alpha(@warning_color, 0.18);\n"
+        "  color: @warning_color;\n"
+        "}\n"
+        ".badge-installed {\n"
+        "  background-color: alpha(@accent_color, 0.15);\n"
+        "  color: @accent_color;\n"
+        "}\n"
+        ".badge-missing {\n"
+        "  background-color: alpha(@window_fg_color, 0.08);\n"
+        "  color: alpha(@window_fg_color, 0.6);\n"
+        "}\n"
+        ".badge-flag {\n"
+        "  background-color: alpha(@window_fg_color, 0.08);\n"
+        "  color: alpha(@window_fg_color, 0.78);\n"
+        "}\n"
+        ".badge-ads {\n"
+        "  background-color: alpha(@error_color, 0.14);\n"
+        "  color: @error_color;\n"
+        "}\n"
+        ".debug-output {\n"
+        "  padding: 12px;\n"
+        "}\n";
+
+    GtkCssProvider *provider = gtk_css_provider_new();
+    gtk_css_provider_load_from_string(provider, css);
+    GdkDisplay *display = gdk_display_get_default();
+    if (display) {
+        gtk_style_context_add_provider_for_display(
+            display,
+            GTK_STYLE_PROVIDER(provider),
+            GTK_STYLE_PROVIDER_PRIORITY_APPLICATION
+        );
+    }
+    g_object_unref(provider);
 }
 
 // --- LIST POPULATION FUNCTIONS ---
@@ -1206,13 +1470,23 @@ static void update_device_list(AppState *state) {
     }
 
     const gchar *mock_devices[] = {
-        "Samsung (Galaxy Devices)", "Xiaomi (Mi/Redmi/POCO)", "OnePlus (Oxygen OS)",
-        "Oppo (ColorOS)", "RealMe (ColorOS/RealMe UI)", "Vivo (Funtouch/iQOO)",
-        "Google (Pixel/AOSP)", "Huawei (EMUI Devices)", "Honor (MagicOS)",
-        "Nothing (Nothing OS)", "Transsion (Tecno/Infinix/itel)", "Asus (Zenfone/ROG)",
-        "Sony (Xperia Devices)", "Motorola (Moto Devices)", "Lenovo (Tablets/Phones)",
-        "Nokia (HMD Devices)", "TCL (Alcatel/TCL Devices)", "ZTE (Nubia/Axon Devices)",
-        "Jio (STB/Phone)", "Carriers (Bloatware)", "ThirdParty (Meta/MS/Opera)", NULL
+        "Samsung", "Xiaomi", "OnePlus",
+        "Oppo", "RealMe", "Vivo",
+        "Google", "Huawei", "Honor",
+        "Nothing", "Transsion", "Asus",
+        "Sony", "Motorola", "Lenovo",
+        "Nokia", "TCL", "ZTE",
+        "Jio", "Carriers", "ThirdParty", NULL
+    };
+
+    const gchar *mock_subtitles[] = {
+        "Galaxy Devices", "Mi / Redmi / POCO", "OxygenOS",
+        "ColorOS", "ColorOS / realme UI", "Funtouch / iQOO",
+        "Pixel / AOSP", "EMUI Devices", "MagicOS",
+        "Nothing OS", "Tecno / Infinix / itel", "Zenfone / ROG",
+        "Xperia Devices", "Moto Devices", "Tablets / Phones",
+        "HMD Devices", "Alcatel / TCL", "Nubia / Axon",
+        "STB / Phone", "Carrier Bloatware", "Meta / MS / Opera", NULL
     };
 
     const gchar *mock_ids[] = {
@@ -1227,18 +1501,25 @@ static void update_device_list(AppState *state) {
     for (int i = 0; mock_devices[i] != NULL; i++) {
         GtkWidget *row_widget = gtk_list_box_row_new();
         GtkWidget *hbox = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
-        gtk_widget_set_margin_start(hbox, 10);
-        gtk_widget_set_margin_end(hbox, 10);
-        gtk_widget_set_margin_top(hbox, 8);
-        gtk_widget_set_margin_bottom(hbox, 8);
+        gtk_widget_set_margin_start(hbox, 8);
+        gtk_widget_set_margin_end(hbox, 8);
+        gtk_widget_set_margin_top(hbox, 6);
+        gtk_widget_set_margin_bottom(hbox, 6);
 
         GtkWidget *icon = gtk_image_new_from_icon_name("phone-symbolic");
-        gtk_image_set_pixel_size(GTK_IMAGE(icon), 20);
+        gtk_widget_set_opacity(icon, 0.85);
         gtk_box_append(GTK_BOX(hbox), icon);
 
-        GtkWidget *label = gtk_label_new(mock_devices[i]);
-        gtk_label_set_xalign(GTK_LABEL(label), 0.0);
-        gtk_box_append(GTK_BOX(hbox), label);
+        GtkWidget *vbox = gtk_box_new(GTK_ORIENTATION_VERTICAL, 1);
+        GtkWidget *title = gtk_label_new(mock_devices[i]);
+        gtk_label_set_xalign(GTK_LABEL(title), 0.0);
+        GtkWidget *subtitle = gtk_label_new(mock_subtitles[i]);
+        gtk_label_set_xalign(GTK_LABEL(subtitle), 0.0);
+        gtk_widget_add_css_class(subtitle, "caption");
+        gtk_widget_add_css_class(subtitle, "dim-label");
+        gtk_box_append(GTK_BOX(vbox), title);
+        gtk_box_append(GTK_BOX(vbox), subtitle);
+        gtk_box_append(GTK_BOX(hbox), vbox);
 
         gtk_list_box_row_set_child(GTK_LIST_BOX_ROW(row_widget), hbox);
         g_object_set_data_full(G_OBJECT(row_widget), "device-id", g_strdup(mock_ids[i]), g_free);
@@ -1289,69 +1570,99 @@ static void update_app_list(AppState *state) {
         gchar *raw_val = g_key_file_get_string(state->packages_key_file, category_id, keys[i], NULL);
         if (!raw_val) continue;
 
-        gchar **parts = g_strsplit(raw_val, "|", 2);
-        const gchar *display_name = (parts[0] && *parts[0]) ? parts[0] : keys[i];
+        gchar **parts = g_strsplit(raw_val, "|", 4);
+        guint n_parts = g_strv_length(parts);
+        const gchar *display_name = (n_parts > 0 && parts[0] && *parts[0]) ? g_strstrip(parts[0]) : keys[i];
         RiskLevel risk = RISK_SAFE;
-        if (parts[1]) {
-            gchar *risk_str = g_strstrip(g_strdup(parts[1]));
+        if (n_parts > 1 && parts[1]) {
+            gchar *risk_str = g_strstrip(parts[1]);
             if (g_ascii_strcasecmp(risk_str, "caution") == 0) {
                 risk = RISK_CAUTION;
             }
-            g_free(risk_str);
+        }
+        gchar *desc = (n_parts > 2 && parts[2]) ? g_strdup(g_strstrip(parts[2])) : NULL;
+        if (desc && *desc == '\0') {
+            g_free(desc);
+            desc = NULL;
+        }
+        gchar *flags = (n_parts > 3 && parts[3]) ? g_strdup(g_strstrip(parts[3])) : NULL;
+        if (flags && *flags == '\0') {
+            g_free(flags);
+            flags = NULL;
         }
 
         AppItem *item = g_new0(AppItem, 1);
         item->display_name = g_strdup(display_name);
         item->package_name = g_strdup(keys[i]);
+        item->description = desc;
+        item->flags = flags;
         item->risk = risk;
         item->is_selected = FALSE;
 
         g_strfreev(parts);
         g_free(raw_val);
 
-        GtkWidget *row_widget = gtk_list_box_row_new();
-        GtkWidget *hbox = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
-        gtk_widget_set_margin_start(hbox, 12);
-        gtk_widget_set_margin_end(hbox, 12);
-        gtk_widget_set_margin_top(hbox, 6);
-        gtk_widget_set_margin_bottom(hbox, 6);
+        GtkWidget *row_widget = adw_action_row_new();
+        adw_preferences_row_set_use_markup(ADW_PREFERENCES_ROW(row_widget), FALSE);
+        adw_preferences_row_set_title(ADW_PREFERENCES_ROW(row_widget), item->display_name);
+        if (item->description) {
+            gchar *sub = g_strdup_printf("%s — %s", item->package_name, item->description);
+            adw_action_row_set_subtitle(ADW_ACTION_ROW(row_widget), sub);
+            adw_action_row_set_subtitle_lines(ADW_ACTION_ROW(row_widget), 2);
+            g_free(sub);
+        } else {
+            adw_action_row_set_subtitle(ADW_ACTION_ROW(row_widget), item->package_name);
+            adw_action_row_set_subtitle_lines(ADW_ACTION_ROW(row_widget), 1);
+        }
+
+        if (item->description || item->flags) {
+            GString *tip = g_string_new(item->package_name);
+            if (item->description) {
+                g_string_append_printf(tip, "\n%s", item->description);
+            }
+            if (item->flags) {
+                g_string_append_printf(tip, "\nTags: %s", item->flags);
+            }
+            gtk_widget_set_tooltip_text(row_widget, tip->str);
+            g_string_free(tip, TRUE);
+        }
 
         GtkWidget *check = gtk_check_button_new();
+        gtk_widget_set_valign(check, GTK_ALIGN_CENTER);
         item->check_button = check;
-        gtk_box_append(GTK_BOX(hbox), check);
+        adw_action_row_add_prefix(ADW_ACTION_ROW(row_widget), check);
+        adw_action_row_set_activatable_widget(ADW_ACTION_ROW(row_widget), check);
 
-        GtkWidget *icon = gtk_image_new_from_icon_name("package-x-generic-symbolic");
-        gtk_image_set_pixel_size(GTK_IMAGE(icon), 18);
-        gtk_box_append(GTK_BOX(hbox), icon);
-
-        GtkWidget *vbox = gtk_box_new(GTK_ORIENTATION_VERTICAL, 2);
-        gtk_widget_set_hexpand(vbox, TRUE);
-        GtkWidget *display_label = gtk_label_new(item->display_name);
-        GtkWidget *package_label = gtk_label_new(item->package_name);
-
-        gtk_label_set_xalign(GTK_LABEL(display_label), 0.0);
-        gtk_label_set_xalign(GTK_LABEL(package_label), 0.0);
-        gtk_widget_add_css_class(package_label, "caption");
-        gtk_widget_set_opacity(package_label, 0.75);
-
-        gtk_box_append(GTK_BOX(vbox), display_label);
-        gtk_box_append(GTK_BOX(vbox), package_label);
-        gtk_box_append(GTK_BOX(hbox), vbox);
-
-        GtkWidget *risk_label = gtk_label_new(item->risk == RISK_CAUTION ? "Caution" : "Safe");
-        gtk_widget_add_css_class(risk_label, "caption");
-        if (item->risk == RISK_CAUTION) {
-            gtk_widget_add_css_class(risk_label, "warning");
+        if (item->flags) {
+            gchar **flag_tokens = g_strsplit(item->flags, ",", -1);
+            int shown = 0;
+            for (int f = 0; flag_tokens[f] != NULL && shown < 2; f++) {
+                gchar *ft = g_strstrip(flag_tokens[f]);
+                if (*ft == '\0') continue;
+                GtkWidget *flag_badge = gtk_label_new(ft);
+                gtk_widget_set_valign(flag_badge, GTK_ALIGN_CENTER);
+                gtk_widget_add_css_class(flag_badge, "badge-pill");
+                gboolean is_hot = (g_ascii_strcasecmp(ft, "ads") == 0 ||
+                                   g_ascii_strcasecmp(ft, "telemetry") == 0);
+                gtk_widget_add_css_class(flag_badge, is_hot ? "badge-ads" : "badge-flag");
+                adw_action_row_add_suffix(ADW_ACTION_ROW(row_widget), flag_badge);
+                shown++;
+            }
+            g_strfreev(flag_tokens);
         }
-        gtk_box_append(GTK_BOX(hbox), risk_label);
 
         item->install_badge = gtk_label_new("");
-        gtk_widget_add_css_class(item->install_badge, "caption");
-        gtk_widget_set_opacity(item->install_badge, 0.8);
+        gtk_widget_set_valign(item->install_badge, GTK_ALIGN_CENTER);
+        gtk_widget_add_css_class(item->install_badge, "badge-pill");
         gtk_widget_set_visible(item->install_badge, FALSE);
-        gtk_box_append(GTK_BOX(hbox), item->install_badge);
+        adw_action_row_add_suffix(ADW_ACTION_ROW(row_widget), item->install_badge);
 
-        gtk_list_box_row_set_child(GTK_LIST_BOX_ROW(row_widget), hbox);
+        GtkWidget *risk_label = gtk_label_new(item->risk == RISK_CAUTION ? "Caution" : "Safe");
+        gtk_widget_set_valign(risk_label, GTK_ALIGN_CENTER);
+        gtk_widget_add_css_class(risk_label, "badge-pill");
+        gtk_widget_add_css_class(risk_label, item->risk == RISK_CAUTION ? "badge-caution" : "badge-safe");
+        adw_action_row_add_suffix(ADW_ACTION_ROW(row_widget), risk_label);
+
         gtk_list_box_append(GTK_LIST_BOX(state->app_list_box), row_widget);
 
         item->main_list_row = row_widget;
@@ -1376,100 +1687,171 @@ static void activate(GtkApplication *app, AppState *state) {
     state->uninstalled_app_list = NULL;
     state->installed_packages_set = NULL;
 
+    load_app_css();
+
     state->window = ADW_APPLICATION_WINDOW(adw_application_window_new(GTK_APPLICATION(app)));
     gtk_window_set_title(GTK_WINDOW(state->window), "Android Debloater");
-    gtk_window_set_default_size(GTK_WINDOW(state->window), 980, 660);
+    gtk_window_set_default_size(GTK_WINDOW(state->window), 1060, 700);
+    gtk_widget_set_size_request(GTK_WIDGET(state->window), 360, 480);
 
-    GtkWidget *main_content_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
-    adw_application_window_set_content(state->window, main_content_box);
+    // Window actions for the primary menu
+    GSimpleAction *welcome_action = g_simple_action_new("welcome", NULL);
+    g_signal_connect(welcome_action, "activate", G_CALLBACK(on_welcome_action), state);
+    g_action_map_add_action(G_ACTION_MAP(state->window), G_ACTION(welcome_action));
+    g_object_unref(welcome_action);
+
+    GSimpleAction *about_action = g_simple_action_new("about", NULL);
+    g_signal_connect(about_action, "activate", G_CALLBACK(on_about_action), state);
+    g_action_map_add_action(G_ACTION_MAP(state->window), G_ACTION(about_action));
+    g_object_unref(about_action);
+
+    // Root AdwToolbarView
+    GtkWidget *root_toolbar_view = adw_toolbar_view_new();
+    adw_application_window_set_content(state->window, root_toolbar_view);
 
     GtkWidget *header_bar = adw_header_bar_new();
-    gtk_box_append(GTK_BOX(main_content_box), header_bar);
+    adw_toolbar_view_add_top_bar(ADW_TOOLBAR_VIEW(root_toolbar_view), header_bar);
 
-    GtkWidget *stack_switcher = gtk_stack_switcher_new();
-    adw_header_bar_set_title_widget(ADW_HEADER_BAR(header_bar), stack_switcher);
+    GtkWidget *view_stack = adw_view_stack_new();
+    gtk_widget_set_vexpand(view_stack, TRUE);
 
-    GtkWidget *about_button = gtk_button_new_from_icon_name("help-about-symbolic");
-    gtk_widget_set_tooltip_text(about_button, "About Android Debloater");
-    adw_header_bar_pack_end(ADW_HEADER_BAR(header_bar), about_button);
-    g_signal_connect(about_button, "clicked", G_CALLBACK(on_about_clicked), GTK_WINDOW(state->window));
+    // Adaptive header title: AdwViewSwitcher on wide screens, AdwWindowTitle on narrow
+    GtkWidget *header_title_stack = gtk_stack_new();
+    GtkWidget *view_switcher = adw_view_switcher_new();
+    adw_view_switcher_set_stack(ADW_VIEW_SWITCHER(view_switcher), ADW_VIEW_STACK(view_stack));
+    adw_view_switcher_set_policy(ADW_VIEW_SWITCHER(view_switcher), ADW_VIEW_SWITCHER_POLICY_WIDE);
+    gtk_stack_add_named(GTK_STACK(header_title_stack), view_switcher, "switcher");
 
-    GtkWidget *stack = gtk_stack_new();
-    gtk_stack_switcher_set_stack(GTK_STACK_SWITCHER(stack_switcher), GTK_STACK(stack));
-    gtk_box_append(GTK_BOX(main_content_box), stack);
-    g_signal_connect(stack, "notify::visible-child-name", G_CALLBACK(on_stack_page_changed), state);
+    GtkWidget *compact_title = adw_window_title_new("Android Debloater", "");
+    gtk_stack_add_named(GTK_STACK(header_title_stack), compact_title, "title");
+    gtk_stack_set_visible_child_name(GTK_STACK(header_title_stack), "switcher");
+    adw_header_bar_set_title_widget(ADW_HEADER_BAR(header_bar), header_title_stack);
 
-    // --- PAGE 1: DEBLOAT ---
-    GtkWidget *paned = gtk_paned_new(GTK_ORIENTATION_HORIZONTAL);
-    gtk_stack_add_titled(GTK_STACK(stack), paned, "debloat", "Debloat");
+    // Primary menu button (GNOME HIG)
+    GMenu *primary_menu = g_menu_new();
+    g_menu_append(primary_menu, "Setup Guide", "win.welcome");
+    g_menu_append(primary_menu, "About Android Debloater", "win.about");
 
-    GtkWidget *left_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
-    gtk_widget_set_margin_start(left_box, 12);
-    gtk_widget_set_margin_end(left_box, 12);
-    gtk_widget_set_margin_top(left_box, 12);
-    gtk_widget_set_margin_bottom(left_box, 12);
-    gtk_paned_set_start_child(GTK_PANED(paned), left_box);
-    gtk_paned_set_resize_start_child(GTK_PANED(paned), FALSE);
-    gtk_paned_set_shrink_start_child(GTK_PANED(paned), FALSE);
+    GtkWidget *menu_button = gtk_menu_button_new();
+    gtk_menu_button_set_icon_name(GTK_MENU_BUTTON(menu_button), "open-menu-symbolic");
+    gtk_menu_button_set_menu_model(GTK_MENU_BUTTON(menu_button), G_MENU_MODEL(primary_menu));
+    gtk_widget_set_tooltip_text(menu_button, "Main Menu");
+    adw_header_bar_pack_end(ADW_HEADER_BAR(header_bar), menu_button);
+    g_object_unref(primary_menu);
+
+    // Bottom AdwViewSwitcherBar (revealed automatically at narrow breakpoint)
+    state->view_switcher_bar = adw_view_switcher_bar_new();
+    adw_view_switcher_bar_set_stack(ADW_VIEW_SWITCHER_BAR(state->view_switcher_bar), ADW_VIEW_STACK(view_stack));
+    adw_view_switcher_bar_set_reveal(ADW_VIEW_SWITCHER_BAR(state->view_switcher_bar), FALSE);
+    adw_toolbar_view_add_bottom_bar(ADW_TOOLBAR_VIEW(root_toolbar_view), state->view_switcher_bar);
+
+    // Toast overlay wrapping the AdwViewStack
+    state->toast_overlay = adw_toast_overlay_new();
+    gtk_widget_set_vexpand(state->toast_overlay, TRUE);
+    adw_toast_overlay_set_child(ADW_TOAST_OVERLAY(state->toast_overlay), view_stack);
+    adw_toolbar_view_set_content(ADW_TOOLBAR_VIEW(root_toolbar_view), state->toast_overlay);
+    g_signal_connect(view_stack, "notify::visible-child-name", G_CALLBACK(on_stack_page_changed), state);
+
+    // --- PAGE 1: DEBLOAT (AdwNavigationSplitView) ---
+    state->split_view = adw_navigation_split_view_new();
+    adw_navigation_split_view_set_min_sidebar_width(ADW_NAVIGATION_SPLIT_VIEW(state->split_view), 240);
+    adw_navigation_split_view_set_max_sidebar_width(ADW_NAVIGATION_SPLIT_VIEW(state->split_view), 320);
+    adw_navigation_split_view_set_sidebar_width_fraction(ADW_NAVIGATION_SPLIT_VIEW(state->split_view), 0.27);
+    adw_view_stack_add_titled_with_icon(
+        ADW_VIEW_STACK(view_stack), state->split_view, "debloat", "Debloat", "view-list-symbolic"
+    );
+
+    // Sidebar page
+    GtkWidget *sidebar_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
+    gtk_widget_set_margin_start(sidebar_box, 12);
+    gtk_widget_set_margin_end(sidebar_box, 12);
+    gtk_widget_set_margin_top(sidebar_box, 12);
+    gtk_widget_set_margin_bottom(sidebar_box, 12);
 
     GtkWidget *adb_header = gtk_label_new("Connected Device");
     gtk_widget_add_css_class(adb_header, "heading");
     gtk_label_set_xalign(GTK_LABEL(adb_header), 0.0);
-    gtk_box_append(GTK_BOX(left_box), adb_header);
+    gtk_widget_set_margin_start(adb_header, 4);
+    gtk_box_append(GTK_BOX(sidebar_box), adb_header);
 
     GtkWidget *adb_hbox = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
-    gtk_box_append(GTK_BOX(left_box), adb_hbox);
+    gtk_box_append(GTK_BOX(sidebar_box), adb_hbox);
 
     state->device_model = gtk_string_list_new(NULL);
-    gtk_string_list_append(state->device_model, "Select connected device...");
+    gtk_string_list_append(state->device_model, "Select device...");
     state->device_dropdown = gtk_drop_down_new(G_LIST_MODEL(state->device_model), NULL);
     gtk_widget_set_hexpand(state->device_dropdown, TRUE);
     g_signal_connect(state->device_dropdown, "notify::selected", G_CALLBACK(on_adb_device_selected), state);
     gtk_box_append(GTK_BOX(adb_hbox), state->device_dropdown);
 
-    GtkWidget *refresh_button = gtk_button_new_from_icon_name("view-refresh-symbolic");
-    gtk_widget_set_tooltip_text(refresh_button, "Refresh ADB Device List");
-    g_signal_connect(refresh_button, "clicked", G_CALLBACK(on_refresh_devices_clicked), state);
-    gtk_box_append(GTK_BOX(adb_hbox), refresh_button);
+    state->refresh_button = gtk_button_new_from_icon_name("view-refresh-symbolic");
+    gtk_widget_set_tooltip_text(state->refresh_button, "Refresh ADB Device List");
+    g_signal_connect(state->refresh_button, "clicked", G_CALLBACK(on_refresh_devices_clicked), state);
+    gtk_box_append(GTK_BOX(adb_hbox), state->refresh_button);
 
-    state->device_status_label = gtk_label_new("Welcome! Connect a device.");
-    gtk_widget_set_margin_top(state->device_status_label, 4);
+    state->device_status_label = gtk_label_new("Connect a device to begin.");
     gtk_label_set_xalign(GTK_LABEL(state->device_status_label), 0.0);
     gtk_label_set_wrap(GTK_LABEL(state->device_status_label), TRUE);
+    gtk_widget_set_margin_start(state->device_status_label, 4);
     gtk_widget_add_css_class(state->device_status_label, "caption");
-    gtk_box_append(GTK_BOX(left_box), state->device_status_label);
+    gtk_widget_add_css_class(state->device_status_label, "dim-label");
+    gtk_box_append(GTK_BOX(sidebar_box), state->device_status_label);
 
     GtkWidget *device_header = gtk_label_new("Manufacturers");
     gtk_widget_add_css_class(device_header, "heading");
     gtk_label_set_xalign(GTK_LABEL(device_header), 0.0);
+    gtk_widget_set_margin_start(device_header, 4);
     gtk_widget_set_margin_top(device_header, 12);
-    gtk_box_append(GTK_BOX(left_box), device_header);
+    gtk_box_append(GTK_BOX(sidebar_box), device_header);
 
     state->device_list_box = gtk_list_box_new();
-    gtk_widget_add_css_class(state->device_list_box, "boxed-list");
+    gtk_widget_add_css_class(state->device_list_box, "navigation-sidebar");
     gtk_list_box_set_selection_mode(GTK_LIST_BOX(state->device_list_box), GTK_SELECTION_SINGLE);
     g_signal_connect(state->device_list_box, "row-selected", G_CALLBACK(on_device_selected), state);
 
     GtkWidget *device_scrolled = gtk_scrolled_window_new();
+    gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(device_scrolled), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
     gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(device_scrolled), state->device_list_box);
-    gtk_scrolled_window_set_min_content_width(GTK_SCROLLED_WINDOW(device_scrolled), 220);
     gtk_widget_set_vexpand(device_scrolled, TRUE);
-    gtk_box_append(GTK_BOX(left_box), device_scrolled);
+    gtk_box_append(GTK_BOX(sidebar_box), device_scrolled);
 
-    GtkWidget *right_container = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
-    gtk_paned_set_end_child(GTK_PANED(paned), right_container);
+    AdwNavigationPage *sidebar_page = adw_navigation_page_new(sidebar_box, "Devices");
+    adw_navigation_split_view_set_sidebar(ADW_NAVIGATION_SPLIT_VIEW(state->split_view), sidebar_page);
 
-    GtkWidget *right_vbox = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
-    gtk_widget_set_margin_start(right_vbox, 12);
-    gtk_widget_set_margin_end(right_vbox, 12);
-    gtk_widget_set_margin_top(right_vbox, 12);
-    gtk_widget_set_vexpand(right_vbox, TRUE);
-    gtk_box_append(GTK_BOX(right_container), right_vbox);
+    // Content page (uses AdwToolbarView with bottom GtkActionBar)
+    GtkWidget *content_toolbar_view = adw_toolbar_view_new();
+
+    GtkWidget *content_top_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 10);
+    gtk_widget_set_margin_start(content_top_box, 18);
+    gtk_widget_set_margin_end(content_top_box, 18);
+    gtk_widget_set_margin_top(content_top_box, 14);
+    gtk_widget_set_margin_bottom(content_top_box, 8);
+
+    GtkWidget *top_clamp = adw_clamp_new();
+    adw_clamp_set_maximum_size(ADW_CLAMP(top_clamp), 960);
+    adw_clamp_set_tightening_threshold(ADW_CLAMP(top_clamp), 640);
+    adw_clamp_set_child(ADW_CLAMP(top_clamp), content_top_box);
+
+    GtkWidget *content_title_hbox = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+    gtk_box_append(GTK_BOX(content_top_box), content_title_hbox);
+
+    GtkWidget *back_button = gtk_button_new_from_icon_name("go-previous-symbolic");
+    gtk_widget_set_tooltip_text(back_button, "Back to Devices & Manufacturers");
+    gtk_widget_add_css_class(back_button, "flat");
+    gtk_widget_set_visible(back_button, FALSE);
+    g_signal_connect(back_button, "clicked", G_CALLBACK(on_sidebar_back_clicked), state);
+    gtk_box_append(GTK_BOX(content_title_hbox), back_button);
+
+    state->content_title_label = gtk_label_new("Samsung");
+    gtk_widget_add_css_class(state->content_title_label, "title-2");
+    gtk_label_set_xalign(GTK_LABEL(state->content_title_label), 0.0);
+    gtk_box_append(GTK_BOX(content_title_hbox), state->content_title_label);
 
     GtkWidget *controls_hbox = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
-    gtk_box_append(GTK_BOX(right_vbox), controls_hbox);
+    gtk_box_append(GTK_BOX(content_top_box), controls_hbox);
 
     state->search_entry = gtk_search_entry_new();
+    gtk_search_entry_set_placeholder_text(GTK_SEARCH_ENTRY(state->search_entry), "Filter by name, package, or tag (e.g. ads)...");
     gtk_search_entry_set_key_capture_widget(GTK_SEARCH_ENTRY(state->search_entry), GTK_WIDGET(state->window));
     gtk_widget_set_hexpand(state->search_entry, TRUE);
     g_signal_connect(state->search_entry, "search-changed", G_CALLBACK(on_search_changed), state);
@@ -1480,26 +1862,51 @@ static void activate(GtkApplication *app, AppState *state) {
     g_signal_connect(state->installed_only_toggle, "toggled", G_CALLBACK(on_installed_only_toggled), state);
     gtk_box_append(GTK_BOX(controls_hbox), state->installed_only_toggle);
 
-    GtkWidget *select_all_btn = gtk_button_new_with_label("Select All");
-    g_signal_connect(select_all_btn, "clicked", G_CALLBACK(on_select_all_clicked), state);
-    gtk_box_append(GTK_BOX(controls_hbox), select_all_btn);
+    state->select_all_button = gtk_button_new_with_label("Select All");
+    g_signal_connect(state->select_all_button, "clicked", G_CALLBACK(on_select_all_clicked), state);
+    gtk_box_append(GTK_BOX(controls_hbox), state->select_all_button);
 
-    GtkWidget *deselect_all_btn = gtk_button_new_with_label("Clear");
-    g_signal_connect(deselect_all_btn, "clicked", G_CALLBACK(on_deselect_all_clicked), state);
-    gtk_box_append(GTK_BOX(controls_hbox), deselect_all_btn);
+    state->deselect_all_button = gtk_button_new_with_label("Clear");
+    gtk_widget_add_css_class(state->deselect_all_button, "flat");
+    g_signal_connect(state->deselect_all_button, "clicked", G_CALLBACK(on_deselect_all_clicked), state);
+    gtk_box_append(GTK_BOX(controls_hbox), state->deselect_all_button);
+
+    adw_toolbar_view_add_top_bar(ADW_TOOLBAR_VIEW(content_toolbar_view), top_clamp);
 
     state->app_list_box = gtk_list_box_new();
     gtk_widget_add_css_class(state->app_list_box, "boxed-list");
     gtk_list_box_set_selection_mode(GTK_LIST_BOX(state->app_list_box), GTK_SELECTION_NONE);
 
+    GtkWidget *empty_apps_page = adw_status_page_new();
+    adw_status_page_set_icon_name(ADW_STATUS_PAGE(empty_apps_page), "edit-find-symbolic");
+    adw_status_page_set_title(ADW_STATUS_PAGE(empty_apps_page), "No Matching Packages");
+    adw_status_page_set_description(
+        ADW_STATUS_PAGE(empty_apps_page),
+        "Try clearing the search filter or disabling Installed Only."
+    );
+    gtk_list_box_set_placeholder(GTK_LIST_BOX(state->app_list_box), empty_apps_page);
+
+    GtkWidget *list_wrap = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+    gtk_widget_set_margin_start(list_wrap, 18);
+    gtk_widget_set_margin_end(list_wrap, 18);
+    gtk_widget_set_margin_top(list_wrap, 4);
+    gtk_widget_set_margin_bottom(list_wrap, 18);
+    gtk_box_append(GTK_BOX(list_wrap), state->app_list_box);
+
+    GtkWidget *list_clamp = adw_clamp_new();
+    adw_clamp_set_maximum_size(ADW_CLAMP(list_clamp), 960);
+    adw_clamp_set_tightening_threshold(ADW_CLAMP(list_clamp), 640);
+    adw_clamp_set_child(ADW_CLAMP(list_clamp), list_wrap);
+
     GtkWidget *app_scrolled = gtk_scrolled_window_new();
-    gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(app_scrolled), state->app_list_box);
+    gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(app_scrolled), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
+    gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(app_scrolled), list_clamp);
     gtk_widget_set_vexpand(app_scrolled, TRUE);
-    gtk_box_append(GTK_BOX(right_vbox), app_scrolled);
+    adw_toolbar_view_set_content(ADW_TOOLBAR_VIEW(content_toolbar_view), app_scrolled);
 
     state->action_bar = gtk_action_bar_new();
-    gtk_widget_set_visible(state->action_bar, FALSE);
-    gtk_box_append(GTK_BOX(right_container), state->action_bar);
+    gtk_action_bar_set_revealed(GTK_ACTION_BAR(state->action_bar), FALSE);
+    adw_toolbar_view_add_bottom_bar(ADW_TOOLBAR_VIEW(content_toolbar_view), state->action_bar);
 
     state->status_label = gtk_label_new("Select a device and then select apps to debloat.");
     gtk_action_bar_pack_start(GTK_ACTION_BAR(state->action_bar), state->status_label);
@@ -1507,85 +1914,132 @@ static void activate(GtkApplication *app, AppState *state) {
     state->debloat_button = gtk_button_new_with_label("Remove Selected");
     gtk_widget_set_tooltip_text(state->debloat_button, "Uninstall or disable selected apps on connected device");
     gtk_widget_add_css_class(state->debloat_button, "destructive-action");
+    gtk_widget_add_css_class(state->debloat_button, "pill");
     gtk_action_bar_pack_end(GTK_ACTION_BAR(state->action_bar), state->debloat_button);
     g_signal_connect(state->debloat_button, "clicked", G_CALLBACK(on_debloat_clicked), state);
 
-    gtk_paned_set_position(GTK_PANED(paned), 300);
+    state->content_page = adw_navigation_page_new(content_toolbar_view, "Samsung");
+    adw_navigation_split_view_set_content(ADW_NAVIGATION_SPLIT_VIEW(state->split_view), state->content_page);
 
-    // --- PAGE 2: UNDO ---
-    GtkWidget *undo_page_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 10);
-    gtk_widget_set_margin_start(undo_page_box, 16);
-    gtk_widget_set_margin_end(undo_page_box, 16);
-    gtk_widget_set_margin_top(undo_page_box, 16);
-    gtk_widget_set_margin_bottom(undo_page_box, 16);
-    gtk_stack_add_titled(GTK_STACK(stack), undo_page_box, "undo", "Undo");
+    // Responsive breakpoint for narrow windows (GNOME HIG)
+    AdwBreakpoint *bp = adw_breakpoint_new(
+        adw_breakpoint_condition_new_length(ADW_BREAKPOINT_CONDITION_MAX_WIDTH, 720, ADW_LENGTH_UNIT_SP)
+    );
+    GValue val_true = G_VALUE_INIT;
+    g_value_init(&val_true, G_TYPE_BOOLEAN);
+    g_value_set_boolean(&val_true, TRUE);
+    adw_breakpoint_add_setter(bp, G_OBJECT(state->split_view), "collapsed", &val_true);
+    adw_breakpoint_add_setter(bp, G_OBJECT(state->view_switcher_bar), "reveal", &val_true);
+    adw_breakpoint_add_setter(bp, G_OBJECT(back_button), "visible", &val_true);
+    g_value_unset(&val_true);
 
-    GtkWidget *uninstalled_header = gtk_label_new("Removed or Disabled Packages (Saved Per Device)");
-    gtk_widget_add_css_class(uninstalled_header, "heading");
-    gtk_label_set_xalign(GTK_LABEL(uninstalled_header), 0.0);
-    gtk_box_append(GTK_BOX(undo_page_box), uninstalled_header);
+    GValue val_title = G_VALUE_INIT;
+    g_value_init(&val_title, G_TYPE_STRING);
+    g_value_set_string(&val_title, "title");
+    adw_breakpoint_add_setter(bp, G_OBJECT(header_title_stack), "visible-child-name", &val_title);
+    g_value_unset(&val_title);
+
+    adw_application_window_add_breakpoint(state->window, bp);
+
+    // --- PAGE 2: UNDO (AdwClamp + AdwPreferencesGroup + AdwStatusPage) ---
+    GtkWidget *undo_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 18);
+    gtk_widget_set_margin_start(undo_box, 18);
+    gtk_widget_set_margin_end(undo_box, 18);
+    gtk_widget_set_margin_top(undo_box, 24);
+    gtk_widget_set_margin_bottom(undo_box, 24);
+
+    GtkWidget *undo_group = adw_preferences_group_new();
+    adw_preferences_group_set_title(ADW_PREFERENCES_GROUP(undo_group), "Removed or Disabled Packages");
+    adw_preferences_group_set_description(
+        ADW_PREFERENCES_GROUP(undo_group),
+        "History is saved per connected device so you can restore packages anytime."
+    );
+    gtk_box_append(GTK_BOX(undo_box), undo_group);
 
     state->uninstalled_list_box = gtk_list_box_new();
     gtk_widget_add_css_class(state->uninstalled_list_box, "boxed-list");
     gtk_list_box_set_selection_mode(GTK_LIST_BOX(state->uninstalled_list_box), GTK_SELECTION_NONE);
 
-    GtkWidget *uninstalled_scrolled = gtk_scrolled_window_new();
-    gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(uninstalled_scrolled), state->uninstalled_list_box);
-    gtk_widget_set_vexpand(uninstalled_scrolled, TRUE);
-    gtk_box_append(GTK_BOX(undo_page_box), uninstalled_scrolled);
-
-    // --- PAGE 3: DEBUG ---
-    GtkWidget *debug_page_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
-    gtk_widget_set_margin_start(debug_page_box, 16);
-    gtk_widget_set_margin_end(debug_page_box, 16);
-    gtk_widget_set_margin_top(debug_page_box, 16);
-    gtk_widget_set_margin_bottom(debug_page_box, 16);
-    gtk_stack_add_titled(GTK_STACK(stack), debug_page_box, "debug", "Debug");
-
-    GtkWidget *debug_header = gtk_label_new("Run Custom ADB Shell Command");
-    gtk_widget_add_css_class(debug_header, "heading");
-    gtk_label_set_xalign(GTK_LABEL(debug_header), 0.0);
-    gtk_box_append(GTK_BOX(debug_page_box), debug_header);
-
-    GtkWidget *debug_info_label = gtk_label_new(
-        "Enter a shell command (e.g. 'pm list packages -e'). Prefix 'adb -s <serial> shell' is handled automatically."
+    GtkWidget *empty_undo_page = adw_status_page_new();
+    adw_status_page_set_icon_name(ADW_STATUS_PAGE(empty_undo_page), "edit-undo-symbolic");
+    adw_status_page_set_title(ADW_STATUS_PAGE(empty_undo_page), "No Removed Packages");
+    adw_status_page_set_description(
+        ADW_STATUS_PAGE(empty_undo_page),
+        "Apps you uninstall or disable on the selected device will appear here."
     );
-    gtk_label_set_xalign(GTK_LABEL(debug_info_label), 0.0);
-    gtk_widget_add_css_class(debug_info_label, "caption");
-    gtk_box_append(GTK_BOX(debug_page_box), debug_info_label);
+    gtk_list_box_set_placeholder(GTK_LIST_BOX(state->uninstalled_list_box), empty_undo_page);
+    adw_preferences_group_add(ADW_PREFERENCES_GROUP(undo_group), state->uninstalled_list_box);
 
-    GtkWidget *debug_hbox = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
-    gtk_box_append(GTK_BOX(debug_page_box), debug_hbox);
+    GtkWidget *undo_clamp = adw_clamp_new();
+    adw_clamp_set_maximum_size(ADW_CLAMP(undo_clamp), 820);
+    adw_clamp_set_tightening_threshold(ADW_CLAMP(undo_clamp), 560);
+    adw_clamp_set_child(ADW_CLAMP(undo_clamp), undo_box);
 
-    state->debug_command_entry = gtk_entry_new();
-    gtk_entry_set_placeholder_text(GTK_ENTRY(state->debug_command_entry), "pm list packages -f");
-    gtk_widget_set_hexpand(state->debug_command_entry, TRUE);
-    g_signal_connect(state->debug_command_entry, "activate", G_CALLBACK(on_run_debug_command_clicked), state);
-    gtk_box_append(GTK_BOX(debug_hbox), state->debug_command_entry);
+    GtkWidget *undo_scrolled = gtk_scrolled_window_new();
+    gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(undo_scrolled), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
+    gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(undo_scrolled), undo_clamp);
+    adw_view_stack_add_titled_with_icon(
+        ADW_VIEW_STACK(view_stack), undo_scrolled, "undo", "Undo", "edit-undo-symbolic"
+    );
+
+    // --- PAGE 3: DEBUG (AdwClamp + AdwEntryRow + card output) ---
+    GtkWidget *debug_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 18);
+    gtk_widget_set_margin_start(debug_box, 18);
+    gtk_widget_set_margin_end(debug_box, 18);
+    gtk_widget_set_margin_top(debug_box, 24);
+    gtk_widget_set_margin_bottom(debug_box, 24);
+
+    GtkWidget *debug_group = adw_preferences_group_new();
+    adw_preferences_group_set_title(ADW_PREFERENCES_GROUP(debug_group), "ADB Shell Command");
+    adw_preferences_group_set_description(
+        ADW_PREFERENCES_GROUP(debug_group),
+        "Enter a shell command (e.g. pm list packages -e). Prefix 'adb -s <serial> shell' is added automatically."
+    );
+    gtk_box_append(GTK_BOX(debug_box), debug_group);
+
+    state->debug_command_entry = adw_entry_row_new();
+    adw_preferences_row_set_title(ADW_PREFERENCES_ROW(state->debug_command_entry), "Command");
+    g_signal_connect(state->debug_command_entry, "entry-activated", G_CALLBACK(on_debug_entry_activated), state);
 
     state->debug_run_button = gtk_button_new_with_label("Execute");
+    gtk_widget_set_valign(state->debug_run_button, GTK_ALIGN_CENTER);
     gtk_widget_add_css_class(state->debug_run_button, "suggested-action");
     g_signal_connect(state->debug_run_button, "clicked", G_CALLBACK(on_run_debug_command_clicked), state);
-    gtk_box_append(GTK_BOX(debug_hbox), state->debug_run_button);
+    adw_entry_row_add_suffix(ADW_ENTRY_ROW(state->debug_command_entry), state->debug_run_button);
+    adw_preferences_group_add(ADW_PREFERENCES_GROUP(debug_group), state->debug_command_entry);
 
     GtkWidget *output_header = gtk_label_new("Command Output");
     gtk_widget_add_css_class(output_header, "heading");
     gtk_label_set_xalign(GTK_LABEL(output_header), 0.0);
-    gtk_widget_set_margin_top(output_header, 8);
-    gtk_box_append(GTK_BOX(debug_page_box), output_header);
+    gtk_box_append(GTK_BOX(debug_box), output_header);
 
     GtkWidget *debug_scrolled = gtk_scrolled_window_new();
     gtk_widget_set_vexpand(debug_scrolled, TRUE);
+    gtk_widget_set_size_request(debug_scrolled, -1, 320);
+    gtk_widget_add_css_class(debug_scrolled, "card");
     gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(debug_scrolled), GTK_POLICY_AUTOMATIC, GTK_POLICY_AUTOMATIC);
-    gtk_box_append(GTK_BOX(debug_page_box), debug_scrolled);
+    gtk_box_append(GTK_BOX(debug_box), debug_scrolled);
 
     GtkWidget *debug_output_view = gtk_text_view_new();
     gtk_widget_add_css_class(debug_output_view, "monospace");
+    gtk_widget_add_css_class(debug_output_view, "debug-output");
     gtk_text_view_set_editable(GTK_TEXT_VIEW(debug_output_view), FALSE);
     gtk_text_view_set_cursor_visible(GTK_TEXT_VIEW(debug_output_view), FALSE);
     gtk_text_view_set_wrap_mode(GTK_TEXT_VIEW(debug_output_view), GTK_WRAP_WORD_CHAR);
     state->debug_output_buffer = gtk_text_view_get_buffer(GTK_TEXT_VIEW(debug_output_view));
     gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(debug_scrolled), debug_output_view);
+
+    GtkWidget *debug_clamp = adw_clamp_new();
+    adw_clamp_set_maximum_size(ADW_CLAMP(debug_clamp), 860);
+    adw_clamp_set_tightening_threshold(ADW_CLAMP(debug_clamp), 600);
+    adw_clamp_set_child(ADW_CLAMP(debug_clamp), debug_box);
+
+    GtkWidget *debug_page_scrolled = gtk_scrolled_window_new();
+    gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(debug_page_scrolled), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
+    gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(debug_page_scrolled), debug_clamp);
+    adw_view_stack_add_titled_with_icon(
+        ADW_VIEW_STACK(view_stack), debug_page_scrolled, "debug", "Debug", "utilities-terminal-symbolic"
+    );
 
     load_packages_ini(state);
     update_device_list(state);
@@ -1604,6 +2058,9 @@ static void on_shutdown(GtkApplication *app, gpointer user_data) {
     g_free(app_state->selected_manufacturer_id);
     g_list_free(app_state->pending_debloat_queue);
 
+    if (app_state->debloat_error_log) {
+        g_string_free(app_state->debloat_error_log, TRUE);
+    }
     if (app_state->packages_key_file) {
         g_key_file_free(app_state->packages_key_file);
     }
@@ -1624,7 +2081,7 @@ int main(int argc, char **argv) {
     int status;
 
     app_state = g_new0(AppState, 1);
-    app = adw_application_new("com.gemini.debloater", G_APPLICATION_DEFAULT_FLAGS);
+    app = adw_application_new("com.KushagraKarira.Debloat", G_APPLICATION_DEFAULT_FLAGS);
 
     g_signal_connect(app, "activate", G_CALLBACK(activate), app_state);
     g_signal_connect(app, "shutdown", G_CALLBACK(on_shutdown), NULL);
