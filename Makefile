@@ -26,7 +26,7 @@ GIO_CFLAGS  := $(shell pkg-config --cflags gio-2.0 glib-2.0)
 GIO_LIBS    := $(shell pkg-config --libs gio-2.0 glib-2.0)
 
 CORE_SRCS   := src/adb.c src/packages.c src/undo.c
-APP_SRCS    := src/main.c src/cli.c src/ui.c $(CORE_SRCS) resources.c
+APP_SRCS    := src/main.c src/cli.c src/ui.c src/experimental.c $(CORE_SRCS) resources.c
 TEST_SRCS   := tests/test_core.c $(CORE_SRCS)
 
 TARGET      := debloater
@@ -40,7 +40,7 @@ all: $(TARGET)
 resources.c: resources.xml packages.ini
 	glib-compile-resources --target=resources.c --generate-source resources.xml
 
-$(TARGET): $(APP_SRCS) src/types.h src/adb.h src/packages.h src/undo.h src/cli.h src/ui.h
+$(TARGET): $(APP_SRCS) src/types.h src/adb.h src/packages.h src/undo.h src/cli.h src/ui.h src/experimental.h
 	$(CC) $(CFLAGS) $(DEFS) -o $(TARGET) $(APP_SRCS) $(GTK_CFLAGS) $(GTK_LIBS)
 
 $(TEST_BIN): $(TEST_SRCS) src/types.h src/adb.h src/packages.h src/undo.h

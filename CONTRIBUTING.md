@@ -14,6 +14,7 @@ The codebase is split into small, focused C modules so it is easy to navigate an
 | `src/undo.h`, `src/undo.c` | Per-device undo history persistence shared between GUI and CLI | No |
 | `src/cli.h`, `src/cli.c` | Headless terminal mode (`GOptionContext`), `--json`, `--dry-run`, wireless pairing, and batch actions | No |
 | `src/ui.h`, `src/ui.c` | Modern GTK4 / Libadwaita 1.5 desktop UI (filter chips, All Bloat view, Wireless ADB dialog, Debug tab) | Yes |
+| `src/experimental.h`, `src/experimental.c` | Experimental tab (animations, Private DNS, Phantom Process Killer, permission grants, hidden menus, maintenance, screenshot, reboot) | Yes |
 | `src/main.c` | Entry point — dispatches CLI mode when action flags are provided, otherwise launches the GUI | Yes |
 | `tests/test_core.c` | Headless GLib unit tests for ADB parsers, `packages.ini` resolution, validation, and undo persistence | No |
 | `scripts/validate_packages.py` | CI validator ensuring `packages.ini` format integrity, deduplication, and valid `@shared` references | No |
