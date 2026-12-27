@@ -1,6 +1,6 @@
 <div align="center"> <img src="ProjectLogo.svg" alt="Android Debloater Logo" width="120" /> <h1>Android Debloater</h1> <p><strong>Remove ads, bloatware, and unwanted system apps to free up storage, memory, and speed up your Android device.</strong></p>
 
-<p> <a href="https://github.com/KushagraKarira/Debloat/blob/master/LICENSE"> <img src="https://www.google.com/search?q=https://img.shields.io/github/license/KushagraKarira/Debloat%3Fstyle%3Dflat-square" alt="GPL-3.0 License" /> </a> <a href="https://github.com/KushagraKarira/Debloat/releases"> <img src="https://www.google.com/search?q=https://img.shields.io/github/v/release/KushagraKarira/Debloat%3Fstyle%3Dflat-square" alt="Latest Release" /> </a> <a href="https://github.com/KushagraKarira/Debloat/stargazers"> <img src="https://www.google.com/search?q=https://img.shields.io/github/stars/KushagraKarira/Debloat%3Fstyle%3Dflat-square" alt="GitHub Stars" /> </a> </p> </div>
+<p> <a href="https://github.com/KushagraKarira/Debloat/blob/master/LICENSE"> <img src="https://img.shields.io/github/license/KushagraKarira/Debloat?style=flat-square" alt="GPL-3.0 License" /> </a> <a href="https://github.com/KushagraKarira/Debloat/releases"> <img src="https://img.shields.io/github/v/release/KushagraKarira/Debloat?style=flat-square" alt="Latest Release" /> </a> <a href="https://github.com/KushagraKarira/Debloat/stargazers"> <img src="https://img.shields.io/github/stars/KushagraKarira/Debloat?style=flat-square" alt="GitHub Stars" /> </a> </p> </div>
 Android Debloater is a native Linux desktop GUI built in C with **GTK4** and **Libadwaita** that uses **ADB (Android Debug Bridge)** to safely uninstall or disable pre-installed bloatware without requiring root access.
 
 ## Features
@@ -30,26 +30,29 @@ Android Debloater is a native Linux desktop GUI built in C with **GTK4** and **L
    ./debloater
    ```
 
-> **Note:** Keep `packages.ini` in the same directory as the `debloater` binary (or set the `DEBLOATER_PACKAGES_INI` environment variable to its path) if you are running from a local build.
+> **Note:** `packages.ini` is embedded in the release binary. To override it locally, place a `packages.ini` next to the `debloater` binary or set `DEBLOATER_PACKAGES_INI` to its path.
 
 ### Building from Source
 
-If you prefer to compile from source on Linux, ensure `gcc`, `pkg-config`, `gtk4`, and `libadwaita-1` development headers are installed, then clone the repository and build `app.c`:
+If you prefer to compile from source on Linux, ensure `gcc`, `pkg-config`, `glib-compile-resources` (`libglib2.0-dev-bin`), `gtk4`, and `libadwaita-1` development headers are installed, then clone the repository and build:
 
 ```bash
 git clone https://github.com/KushagraKarira/Debloat.git
 cd Debloat
-gcc app.c -o debloater $(pkg-config --cflags --libs gtk4 libadwaita-1)
+glib-compile-resources --target=resources.c --generate-source resources.xml
+gcc -Wall -O2 -o debloater app.c resources.c $(pkg-config --cflags --libs gtk4 libadwaita-1)
 ```
 
 ## Supported Manufacturers & Categories
 
 | | | | |
 | :--- | :--- | :--- | :--- |
-| Asus | Carriers | Google | Huawei |
-| Jio (incl. Jio STB) | Motorola | Nokia | OnePlus |
-| Oppo | RealMe | Samsung | Sony |
-| TCL | Vivo | Xiaomi | ZTE |
+| Asus | Carriers | Google | Honor |
+| Huawei | Jio (incl. Jio STB) | Lenovo | Motorola |
+| Nokia | Nothing | OnePlus | Oppo |
+| RealMe | Samsung | Sony | TCL |
+| ThirdParty | Transsion | Vivo | Xiaomi |
+| ZTE | | | |
 
 ## Screenshots
 <p align="center"> <img src="About.png" alt="Welcome to Android Debloater Dialog" width="48%" /> <img src="Screenshot.png" alt="Android Debloater Main Window" width="48%" /> </p>
@@ -67,4 +70,4 @@ This project is licensed under the **GNU General Public License v3.0** — see [
 
 ## Contributors
 
-<a href="https://github.com/KushagraKarira/Debloat/graphs/contributors"> <img src="https://www.google.com/search?q=https://contrib.rocks/image%3Frepo%3DKushagraKarira/Debloat" alt="Contributors" /> </a>
+<a href="https://github.com/KushagraKarira/Debloat/graphs/contributors"> <img src="https://contrib.rocks/image?repo=KushagraKarira/Debloat" alt="Contributors" /> </a>
