@@ -24,7 +24,7 @@ A clear and concise description of what you expected to happen.
 If applicable, add screenshots to help explain your problem.
 
 **Environment (please complete the following):**
- - Linux distro & version: [e.g. Ubuntu 24.04, Fedora 41, Arch Linux]
+ - Linux distro & version: [e.g. Ubuntu 26.04, Fedora 44, Arch Linux]
  - Architecture: [e.g. `x86_64` or `aarch64`]
  - Install method: [e.g. Prebuilt tarball, standalone binary, Flatpak, built from source]
  - App version (`debloater --version`): [e.g. 2.0.0, 2.1.0]

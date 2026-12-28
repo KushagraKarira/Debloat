@@ -1050,7 +1050,9 @@ ExperimentalView *experimental_new(
     adw_preferences_row_set_use_markup(ADW_PREFERENCES_ROW(presets_row), FALSE);
     adw_preferences_row_set_title(ADW_PREFERENCES_ROW(presets_row), "Quick Grant Presets");
     adw_action_row_set_subtitle(ADW_ACTION_ROW(presets_row), "One-click WRITE_SECURE_SETTINGS grant for popular tools");
-    GtkWidget *presets_box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 4);
+    GtkWidget *presets_box = adw_wrap_box_new();
+    adw_wrap_box_set_child_spacing(ADW_WRAP_BOX(presets_box), 4);
+    adw_wrap_box_set_line_spacing(ADW_WRAP_BOX(presets_box), 4);
     gtk_widget_set_valign(presets_box, GTK_ALIGN_CENTER);
     static const struct { const gchar *label; const gchar *pkg; } grant_presets[] = {
         { "Tasker", "net.dinglisch.android.taskerm" },
@@ -1064,7 +1066,7 @@ ExperimentalView *experimental_new(
         gtk_widget_add_css_class(pb, "filter-chip");
         g_object_set_data(G_OBJECT(pb), "preset-pkg", (gpointer)grant_presets[i].pkg);
         g_signal_connect(pb, "clicked", G_CALLBACK(on_preset_grant_clicked), view);
-        gtk_box_append(GTK_BOX(presets_box), pb);
+        adw_wrap_box_append(ADW_WRAP_BOX(presets_box), pb);
     }
     adw_action_row_add_suffix(ADW_ACTION_ROW(presets_row), presets_box);
     adw_preferences_group_add(unlock, presets_row);

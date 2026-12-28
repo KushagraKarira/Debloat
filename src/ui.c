@@ -5,9 +5,10 @@
  * - All UI code lives in this module. ADB subprocess logic is in src/adb.c,
  *   package DB loading/auto-fetch is in src/packages.c, and undo history is
  *   in src/undo.c.
- * - Uses modern GNOME HIG / Libadwaita 1.5 components (AdwToolbarView,
- *   AdwViewStack, AdwNavigationSplitView, AdwBreakpoint, AdwActionRow,
- *   AdwPreferencesGroup, AdwClamp, AdwStatusPage, AdwEntryRow, AdwToastOverlay).
+ * - Uses modern GNOME HIG / Libadwaita 1.7+ components (AdwToolbarView,
+ *   AdwWrapBox, AdwViewStack, AdwNavigationSplitView, AdwBreakpoint,
+ *   AdwActionRow, AdwPreferencesGroup, AdwClamp, AdwStatusPage, AdwEntryRow,
+ *   AdwToastOverlay).
  * - Always guard async callbacks against `device_generation` / `undo_generation`
  *   so switching devices or refreshing mid-request never touches freed rows.
  * - Always call adw_preferences_row_set_use_markup(..., FALSE) when inserting
@@ -1883,9 +1884,9 @@ static void activate(GtkApplication *app, AppState *state) {
         { "Social", "social" },
         { "Legacy", "legacy" },
     };
-    GtkWidget *chips_scrolled = gtk_scrolled_window_new();
-    gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(chips_scrolled), GTK_POLICY_AUTOMATIC, GTK_POLICY_NEVER);
-    GtkWidget *chips_box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+    GtkWidget *chips_box = adw_wrap_box_new();
+    adw_wrap_box_set_child_spacing(ADW_WRAP_BOX(chips_box), 6);
+    adw_wrap_box_set_line_spacing(ADW_WRAP_BOX(chips_box), 6);
     for (gsize c = 0; c < G_N_ELEMENTS(chips); c++) {
         GtkWidget *chip = gtk_toggle_button_new_with_label(chips[c].label);
         gtk_widget_add_css_class(chip, "filter-chip");
@@ -1893,10 +1894,9 @@ static void activate(GtkApplication *app, AppState *state) {
         if (c == 0) gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(chip), TRUE);
         g_signal_connect(chip, "toggled", G_CALLBACK(on_filter_chip_toggled), state);
         g_ptr_array_add(state->filter_chip_buttons, chip);
-        gtk_box_append(GTK_BOX(chips_box), chip);
+        adw_wrap_box_append(ADW_WRAP_BOX(chips_box), chip);
     }
-    gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(chips_scrolled), chips_box);
-    gtk_box_append(GTK_BOX(content_top_box), chips_scrolled);
+    gtk_box_append(GTK_BOX(content_top_box), chips_box);
 
     GtkWidget *top_clamp = adw_clamp_new();
     adw_clamp_set_maximum_size(ADW_CLAMP(top_clamp), 980);
