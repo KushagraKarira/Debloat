@@ -20,7 +20,6 @@
 #include <ctype.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/wait.h>
 #include <time.h>
 
 struct _ExperimentalView {
@@ -130,8 +129,8 @@ static void on_cmd_done(GObject *source, GAsyncResult *res, gpointer user_data) 
             if (stderr_str && *g_strstrip(stderr_str)) {
                 g_string_append_printf(buf, "STDERR: %s\n", stderr_str);
             }
-            if (WIFEXITED(exit_status)) {
-                gint code = WEXITSTATUS(exit_status);
+            if (exit_status >= 0) {
+                gint code = exit_status;
                 g_string_append_printf(buf, "Exit code: %d\n", code);
                 gchar *msg = g_strdup_printf("%s: %s", ctx->label, code == 0 ? "done" : "failed");
                 emit_toast(view, msg);
@@ -600,7 +599,7 @@ static void on_screenshot_pull_done(GObject *source, GAsyncResult *res, gpointer
     gboolean ran = adb_parse_async_result(source, res, &exit_status, &stdout_str, &stderr_str, &error);
 
     if (ctx->generation == ctx->view->device_generation) {
-        if (ran && WIFEXITED(exit_status) && WEXITSTATUS(exit_status) == 0) {
+        if (ran && exit_status == 0) {
             gchar *msg = g_strdup_printf("Saved screenshot to %s", ctx->label);
             log_output(ctx->view, "Screenshot saved", msg);
             emit_toast(ctx->view, msg);
@@ -630,7 +629,7 @@ static void on_screenshot_cap_done(GObject *source, GAsyncResult *res, gpointer 
     GError *error = NULL;
     gboolean ran = adb_parse_async_result(source, res, &exit_status, &stdout_str, &stderr_str, &error);
 
-    if (!ran || !WIFEXITED(exit_status) || WEXITSTATUS(exit_status) != 0 || !ctx->view->device_id) {
+    if (!ran || exit_status != 0 || !ctx->view->device_id) {
         if (ctx->generation == ctx->view->device_generation) {
             log_output(ctx->view, "Screenshot failed", error ? error->message : (stderr_str ? stderr_str : "screencap failed"));
             emit_toast(ctx->view, "Screenshot failed");

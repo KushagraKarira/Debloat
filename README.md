@@ -57,7 +57,7 @@ make validate   # validate packages.ini
 sudo make install
 ```
 
-### Flatpak
+### Flatpak (Linux)
 
 A Flatpak manifest is included at [`packaging/flatpak/com.KushagraKarira.Debloat.yml`](https://github.com/KushagraKarira/Debloat/blob/master/packaging/flatpak/com.KushagraKarira.Debloat.yml):
 
@@ -65,6 +65,28 @@ A Flatpak manifest is included at [`packaging/flatpak/com.KushagraKarira.Debloat
 flatpak-builder --user --install --force-clean build-dir packaging/flatpak/com.KushagraKarira.Debloat.yml
 flatpak run com.KushagraKarira.Debloat
 ```
+
+### Windows (`x86_64`)
+
+1. Download **`debloater-*-windows-x86_64-setup.exe`** (single-file installer) or **`debloater-*-windows-x86_64.zip`** (portable) from [Releases](https://github.com/KushagraKarira/Debloat/releases).
+2. Install Android Platform Tools (`adb.exe`) and add it to your `PATH` (or drop `adb.exe`, `AdbWinApi.dll`, and `AdbWinUsbApi.dll` right next to `debloater.exe`).
+3. Launch `debloater.exe` for the GUI, or run `debloater-cli.exe --help` in PowerShell/CMD for terminal mode.
+
+> **Note:** Unsigned Windows executables may trigger a SmartScreen warning — click **More info → Run anyway**.
+
+### macOS (Apple Silicon `arm64`)
+
+1. Download **`debloater-*-macos-arm64.dmg`** from [Releases](https://github.com/KushagraKarira/Debloat/releases) and drag **Android Debloater.app** into **Applications**.
+2. Install `adb` via Homebrew:
+   ```bash
+   brew install --cask android-platform-tools
+   ```
+3. On first launch (unsigned bundle), clear the quarantine flag once if macOS Gatekeeper blocks it:
+   ```bash
+   xattr -cr "/Applications/Android Debloater.app"
+   ```
+
+A Homebrew formula template is also included at [`packaging/homebrew/android-debloater.rb`](https://github.com/KushagraKarira/Debloat/blob/master/packaging/homebrew/android-debloater.rb).
 
 ## Terminal (CLI) Usage
 

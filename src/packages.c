@@ -12,6 +12,7 @@
  */
 
 #include "packages.h"
+#include "platform.h"
 #include <string.h>
 
 void package_entry_free(PackageEntry *entry) {
@@ -49,24 +50,23 @@ gchar *packages_resolve_ini_path(const gchar *explicit_override) {
         return g_strdup("packages.ini");
     }
 
-    gchar *exe_path = g_file_read_link("/proc/self/exe", NULL);
-    if (exe_path) {
-        gchar *exe_dir = g_path_get_dirname(exe_path);
-        gchar *candidate = g_build_filename(exe_dir, "packages.ini", NULL);
-        if (g_file_test(candidate, G_FILE_TEST_IS_REGULAR)) {
-            g_free(exe_dir);
-            g_free(exe_path);
-            return candidate;
+    gchar *exe_dir = platform_get_executable_dir();
+    if (exe_dir) {
+        const gchar *rel_paths[] = {
+            "packages.ini",
+            "../share/debloater/packages.ini",
+            "../Resources/packages.ini", /* macOS .app bundle */
+            NULL
+        };
+        for (int i = 0; rel_paths[i] != NULL; i++) {
+            gchar *candidate = g_build_filename(exe_dir, rel_paths[i], NULL);
+            if (g_file_test(candidate, G_FILE_TEST_IS_REGULAR)) {
+                g_free(exe_dir);
+                return candidate;
+            }
+            g_free(candidate);
         }
-        g_free(candidate);
-
-        candidate = g_build_filename(exe_dir, "..", "share", "debloater", "packages.ini", NULL);
         g_free(exe_dir);
-        g_free(exe_path);
-        if (g_file_test(candidate, G_FILE_TEST_IS_REGULAR)) {
-            return candidate;
-        }
-        g_free(candidate);
     }
 
     const gchar *appdir = g_getenv("APPDIR");
