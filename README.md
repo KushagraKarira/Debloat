@@ -21,9 +21,9 @@ Android Debloater is a native Linux desktop **and headless terminal (CLI)** app 
 - **Wireless ADB (Android 11+):** Built-in **Pair / Connect** dialog for debugging over Wi-Fi without a USB cable.
 - **Automatic `packages.ini` Updates:** Non-blocking startup auto-fetch (via `curl`/`wget`) saves validated updates to `~/.local/share/android-debloater/packages.ini` with silent offline fallback (disable with `--no-update`).
 - **Headless CLI Mode:** Full scriptable terminal interface with `--json`, `--dry-run`, wireless ADB, and shared undo history — works over SSH with no display required.
-- **Experimental Tweaks Tab:** Rootless ADB tweaks including animation scales, custom DPI/refresh rate, status bar icon blacklist, Demo Mode, Private DNS (AdGuard/Quad9/Cloudflare/Custom), Phantom Process Killer disable, `WRITE_SECURE_SETTINGS` presets, hidden menus (`RadioInfo`, System UI Tuner, Notification History), ART optimization, screenshot capture, and confirmed reboot/reset controls.
-- **Persistent Per-Device Undo & Restore All:** Remove/disable history is saved per device and shared between GUI and CLI.
-- **Multi-Arch Linux Releases:** Built and tested on both `x86_64` and `aarch64` (ARM64), with a Flatpak manifest and portable tarball installer.
+- **Experimental Tweaks Tab _(pre-release `v2.1.0`)_:** Rootless ADB tweaks including animation scales, custom DPI/refresh rate, status bar icon blacklist, Demo Mode, Private DNS (AdGuard/Quad9/Cloudflare/Custom), Phantom Process Killer disable, `WRITE_SECURE_SETTINGS` presets, hidden menus (`RadioInfo`, System UI Tuner, Notification History), ART optimization, screenshot capture, and confirmed reboot/reset controls.
+- **Persistent Per-Device Undo & Restore All:** Remove/disable history is saved per device in `~/.local/share/android-debloater/` and shared between GUI and CLI.
+- **Multi-Arch Linux Releases:** Built and tested on both `x86_64` and `aarch64` (ARM64), with a Flatpak manifest, portable tarball installer, and standalone binaries.
 
 ## Prerequisites
 
@@ -33,20 +33,28 @@ Android Debloater is a native Linux desktop **and headless terminal (CLI)** app 
 
 ## Installation
 
-### Prebuilt Multi-Arch Tarball (`x86_64` & `aarch64`)
+> **Note:** `v2.0.0` is the latest **stable** release; `v2.1.0` (which adds the Experimental tab) is published as a **pre-release** for testing.
 
-1. Download the tarball for your architecture from [Releases](https://github.com/KushagraKarira/Debloat/releases).
-2. Extract and run the included installer (installs binary, desktop launcher, icon, metainfo, and `packages.ini` to `~/.local`):
+### Prebuilt Multi-Arch Linux Release (`x86_64` & `aarch64`)
+
+1. Download the tarball (`debloater-*-linux-*.tar.gz`) or standalone binary (`debloater-linux-*`, with `packages.ini` embedded) for your architecture from [Releases](https://github.com/KushagraKarira/Debloat/releases).
+2. For the tarball, extract and run the included installer (installs binary, desktop launcher, icon, metainfo, and `packages.ini` to `~/.local`):
    ```bash
    tar -xzf debloater-*-linux-*.tar.gz
    cd debloater-*-linux-*
    ./install.sh
    ```
-   Or just run `./debloater` directly (`packages.ini` is embedded in the binary).
+   Or just run `./debloater` directly. Verify downloads against `SHA256SUMS.txt` if desired.
 
 ### Building from Source (Any Linux Distro / Architecture)
 
-Install `gcc`, `make`, `pkg-config`, `glib-compile-resources` (`libglib2.0-dev-bin`), `gtk4`, and `libadwaita-1` development headers, then run:
+Install `gcc`, `make`, `pkg-config`, `glib-compile-resources`, `gtk4`, and `libadwaita-1` development headers:
+
+- **Debian / Ubuntu:** `sudo apt install libgtk-4-dev libadwaita-1-dev libglib2.0-dev-bin gcc make pkg-config`
+- **Fedora:** `sudo dnf install gtk4-devel libadwaita-devel glib2-devel gcc make pkgconf-pkg-config`
+- **Arch Linux:** `sudo pacman -S gtk4 libadwaita glib2 gcc make pkgconf`
+
+Then clone, build, test, and install:
 
 ```bash
 git clone https://github.com/KushagraKarira/Debloat.git
@@ -77,13 +85,13 @@ debloater --devices
 # List all categories and package counts
 debloater --categories
 
-# List installed adware packages as JSON
+# List installed adware packages as JSON (also supports --category / -c and --risk safe|caution)
 debloater --list --installed --tag ads --json
 
 # Preview removing/disabling packages without making changes
 debloater --remove com.miui.msa.global,com.miui.analytics --dry-run
 
-# Uninstall/disable (respects disable-only flag automatically)
+# Uninstall/disable (respects disable-only flag automatically; use --device / -s with multiple phones)
 debloater --remove com.miui.msa.global --yes
 
 # Force disable-only mode or restore a package
@@ -94,12 +102,13 @@ debloater --restore com.miui.msa.global --yes
 debloater --pair 192.168.1.10:37123:482910
 debloater --connect 192.168.1.10:41235
 
-# Update packages.ini cache manually / disable auto-fetch in GUI
+# Update packages.ini cache manually / override file path / disable auto-fetch in GUI
 debloater --update-db
+debloater --packages ./custom-packages.ini --list
 debloater --no-update
 ```
 
-Run `debloater --help` to see all options.
+Run `debloater --help` (or `debloater --version`) to see all options.
 
 ## Supported Categories
 
