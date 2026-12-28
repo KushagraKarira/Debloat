@@ -26,6 +26,7 @@
   <launchable type="desktop-id">com.KushagraKarira.Debloat.desktop</launchable>
   <url type="homepage">https://github.com/KushagraKarira/Debloat</url>
   <url type="bugtracker">https://github.com/KushagraKarira/Debloat/issues</url>
+  <url type="contact">https://kushagrakarira.com</url>
   <developer id="com.KushagraKarira">
     <name>Kushagra Karira</name>
   </developer>

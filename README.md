@@ -8,6 +8,7 @@
     <a href="https://github.com/KushagraKarira/Debloat/releases"><img src="https://img.shields.io/github/v/release/KushagraKarira/Debloat?style=flat-square" alt="Latest Release" /></a>
     <a href="https://github.com/KushagraKarira/Debloat/stargazers"><img src="https://img.shields.io/github/stars/KushagraKarira/Debloat?style=flat-square" alt="GitHub Stars" /></a>
   </p>
+  <p>Created by <a href="https://kushagrakarira.com"><strong>Kushagra Karira</strong></a></p>
 </div>
 
 Android Debloater is a native Linux desktop **and headless terminal (CLI)** app built in C with **GTK4** and **Libadwaita** that uses **ADB (Android Debug Bridge)** to safely uninstall or disable pre-installed bloatware without requiring root access.

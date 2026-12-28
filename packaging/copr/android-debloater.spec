@@ -46,5 +46,5 @@ make APP_VERSION=%{version} test
 %{_datadir}/icons/hicolor/scalable/apps/com.KushagraKarira.Debloat.svg
 
 %changelog
-* Mon Dec 28 2026 Kushagra Karira <https://github.com/KushagraKarira> - 2.0.0-1
+* Mon Dec 28 2026 Kushagra Karira <https://kushagrakarira.com> - 2.0.0-1
 - Initial RPM package for Android Debloater 2.0.0
