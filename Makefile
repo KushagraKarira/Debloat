@@ -14,7 +14,9 @@ APP_ID      ?= com.KushagraKarira.Debloat
 PREFIX      ?= /usr/local
 BINDIR      ?= $(PREFIX)/bin
 DATADIR     ?= $(PREFIX)/share
-CC          ?= gcc
+ifeq ($(origin CC),default)
+CC := gcc
+endif
 PYTHON      ?= python3
 
 OS_NAME     := $(shell uname -s)

@@ -82,12 +82,31 @@ jobs:
       - name: Build, Test, and Package (Windows x86_64)
         run: |
           chmod +x packaging/windows/package-windows.sh
-          make
-          make test
-          ./debloater-cli.exe --version
-          ./debloater-cli.exe --categories
-          ./debloater-cli.exe --list --tag ads --json | python3 -c 'import sys, json; data = json.load(sys.stdin); assert len(data) > 50, len(data); print(f"Win CLI JSON OK: {len(data)} ads packages")'
-          make tarball
+          run_step() {
+            local label="$1"
+            shift
+            echo "::group::${label}"
+            local tmp
+            tmp="$(mktemp)"
+            if "$@" >"$tmp" 2>&1; then
+              cat "$tmp"
+              rm -f "$tmp"
+              echo "::endgroup::"
+            else
+              local rc=$?
+              cat "$tmp"
+              echo "::endgroup::"
+              echo "::error title=${label} (exit ${rc})::$(tail -n 25 "$tmp" | tr '\r\n' ' ' | sed 's/%/%25/g')"
+              rm -f "$tmp"
+              exit "$rc"
+            fi
+          }
+          run_step "make" make
+          run_step "make test" make test
+          run_step "cli version" ./debloater-cli.exe --version
+          run_step "cli categories" ./debloater-cli.exe --categories
+          run_step "cli json" bash -c './debloater-cli.exe --list --tag ads --json | python3 -c "import sys, json; data = json.load(sys.stdin); assert len(data) > 50, len(data); print(f\"Win CLI JSON OK: {len(data)} ads packages\")"'
+          run_step "make tarball" make tarball
 
       - name: Upload Build Artifact (windows-x86_64)
         uses: actions/upload-artifact@v7
