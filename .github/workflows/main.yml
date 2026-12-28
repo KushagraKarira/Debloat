@@ -18,7 +18,7 @@ jobs:
           python3 scripts/validate_packages.py
           python3 -c 'import xml.etree.ElementTree as ET; ET.parse("data/com.KushagraKarira.Debloat.metainfo.xml"); ET.parse("resources.xml")'
 
-  build:
+  build-linux:
     needs: validate
     strategy:
       fail-fast: false
@@ -29,7 +29,6 @@ jobs:
           - arch: aarch64
             runner: ubuntu-24.04-arm
     runs-on: ${{ matrix.runner }}
-
     steps:
       - name: Checkout code
         uses: actions/checkout@v6
@@ -49,8 +48,78 @@ jobs:
           ./debloater --list --tag ads --json | python3 -c 'import sys, json; data = json.load(sys.stdin); assert len(data) > 50, len(data); print(f"CLI JSON OK: {len(data)} ads packages")'
           make tarball
 
-      - name: Upload Build Artifact (${{ matrix.arch }})
+      - name: Upload Build Artifact (linux-${{ matrix.arch }})
         uses: actions/upload-artifact@v7
         with:
           name: debloater-linux-${{ matrix.arch }}
           path: debloater-*-linux-*.tar.gz
+
+  build-windows:
+    needs: validate
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v6
+
+      - name: Set up MSYS2 (MINGW64)
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: MINGW64
+          update: true
+          install: >-
+            mingw-w64-x86_64-gcc
+            mingw-w64-x86_64-pkgconf
+            mingw-w64-x86_64-gtk4
+            mingw-w64-x86_64-libadwaita
+            mingw-w64-x86_64-librsvg
+            mingw-w64-x86_64-python
+            make
+            zip
+
+      - name: Build, Test, and Package (Windows x86_64)
+        run: |
+          chmod +x packaging/windows/package-windows.sh
+          make
+          make test
+          ./debloater-cli.exe --version
+          ./debloater-cli.exe --categories
+          ./debloater-cli.exe --list --tag ads --json | python3 -c 'import sys, json; data = json.load(sys.stdin); assert len(data) > 50, len(data); print(f"Win CLI JSON OK: {len(data)} ads packages")'
+          make tarball
+
+      - name: Upload Build Artifact (windows-x86_64)
+        uses: actions/upload-artifact@v7
+        with:
+          name: debloater-windows-x86_64
+          path: |
+            debloater-*-windows-x86_64.zip
+            debloater-*-windows-x86_64-setup.exe
+
+  build-macos:
+    needs: validate
+    runs-on: macos-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v6
+
+      - name: Install Dependencies (Homebrew)
+        run: |
+          brew install gtk4 libadwaita pkg-config librsvg dylibbundler
+
+      - name: Build, Test, and Package (macOS arm64)
+        run: |
+          chmod +x packaging/macos/build-dmg.sh
+          make
+          make test
+          ./debloater --version
+          ./debloater --categories
+          ./debloater --list --tag ads --json | python3 -c 'import sys, json; data = json.load(sys.stdin); assert len(data) > 50, len(data); print(f"macOS CLI JSON OK: {len(data)} ads packages")'
+          make tarball
+
+      - name: Upload Build Artifact (macos-arm64)
+        uses: actions/upload-artifact@v7
+        with:
+          name: debloater-macos-arm64
+          path: debloater-*-macos-*.dmg

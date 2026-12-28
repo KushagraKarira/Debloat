@@ -9,6 +9,7 @@ The codebase is split into small, focused C modules so it is easy to navigate an
 | File | Responsibility | GTK Required? |
 | :--- | :--- | :---: |
 | `src/types.h` | Shared enums, structs, and constants (`RiskLevel`, `DebloatMode`, `PackageEntry`, `AdbResult`, etc.) | No |
+| `src/platform.h`, `src/platform.c` | Cross-platform helpers (executable directory and `adb` resolution across Linux, Windows, and macOS) | No |
 | `src/adb.h`, `src/adb.c` | Sync & async `adb` subprocess runners, output parsers, OEM/brand matching, Wireless ADB helpers | No |
 | `src/packages.h`, `src/packages.c` | `packages.ini` loader, `[Shared]`/`@shared` resolver, flag helpers, and background auto-fetch updater | No |
 | `src/undo.h`, `src/undo.c` | Per-device undo history persistence shared between GUI and CLI | No |

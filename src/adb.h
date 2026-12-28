@@ -21,7 +21,7 @@ void adb_run_async(const gchar *const *argv, GAsyncReadyCallback callback, gpoin
 gboolean adb_parse_async_result(
     GObject *source_object,
     GAsyncResult *res,
-    gint *out_exit_status,
+    gint *out_exit_code,
     gchar **out_stdout,
     gchar **out_stderr,
     GError **error
@@ -38,7 +38,7 @@ const gchar *adb_match_manufacturer(const gchar *manufacturer, const gchar *bran
 /* Output interpretation helpers */
 gboolean adb_output_is_uninstall_ok(const gchar *stdout_str);
 gboolean adb_output_is_disable_ok(const gchar *stdout_str);
-gboolean adb_output_is_restore_ok(gint exit_status, const gchar *stdout_str, const gchar *stderr_str);
+gboolean adb_output_is_restore_ok(gboolean exited_zero, const gchar *stdout_str, const gchar *stderr_str);
 
 /* Wireless ADB helpers (Android 11+ pairing and connect) */
 void adb_pair_async(const gchar *host_port, const gchar *code, GAsyncReadyCallback callback, gpointer user_data);
