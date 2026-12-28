@@ -18,6 +18,10 @@ The codebase is split into small, focused C modules so it is easy to navigate an
 | `src/main.c` | Entry point — dispatches CLI mode when action flags are provided, otherwise launches the GUI | Yes |
 | `tests/test_core.c` | Headless GLib unit tests for ADB parsers, `packages.ini` resolution, validation, and undo persistence | No |
 | `scripts/validate_packages.py` | CI validator ensuring `packages.ini` format integrity, deduplication, and valid `@shared` references | No |
+| `data/` | Desktop entry (`.desktop`) and AppStream metadata (`.metainfo.xml`) | No |
+| `packaging/` | Portable tarball builder (`build-tarball.sh`) and Flatpak manifest | No |
+
+> Android Debloater targets **Linux (`x86_64` and `aarch64`)** only.
 
 ## Ways to Contribute
 
@@ -39,7 +43,7 @@ com.example.bloat = @shared
 ```
 
 - `risk`: `safe` or `caution`.
-- Common flags: `ads`, `telemetry`, `store`, `browser`, `cloud`, `social`, `ai`, `gaming`, `carrier`, `media`, `utility`, `setup`, `legacy`, `wallpaper`, `support`, `testing`, `overlay`, `wallet`, `disable-only`.
+- Common flags: `ads`, `telemetry`, `store`, `browser`, `cloud`, `social`, `ai`, `assistant`, `ar`, `gaming`, `carrier`, `media`, `utility`, `installer`, `setup`, `legacy`, `wallpaper`, `support`, `testing`, `overlay`, `wallet`, `security`, `ota`, `disable-only`.
 - Run `make validate` before opening a Pull Request to confirm there are no duplicates or formatting errors.
 
 ### 2. Submit Code Changes
@@ -54,8 +58,9 @@ com.example.bloat = @shared
    make validate
    make
    make test
+   make tarball   # optional: build portable release tarball
    ```
-4. Open a Pull Request against `master`. CI will automatically validate `packages.ini` and build/test both `x86_64` and `aarch64`.
+4. Open a Pull Request against `master`. CI will automatically validate `packages.ini` / XML metadata and build/test Linux `x86_64` and `aarch64`.
 
 ### 3. Report Bugs or Request Features
 

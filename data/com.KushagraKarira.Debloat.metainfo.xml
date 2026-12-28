@@ -34,6 +34,11 @@
     <binary>debloater</binary>
   </provides>
   <releases>
+    <release version="2.1.0" date="2026-12-27" type="development">
+      <description>
+        <p>Pre-release adding the Experimental tab with rootless ADB tweaks, Private DNS, hidden menus, Phantom Process Killer toggle, maintenance utilities, screenshot capture, and confirmed reboot/reset controls.</p>
+      </description>
+    </release>
     <release version="2.0.0" date="2026-12-27">
       <description>
         <p>Modularized architecture, headless CLI mode, Wireless ADB, filter chips, All Bloat view, deduplicated packages.ini with auto-fetch, and multi-arch Linux releases.</p>

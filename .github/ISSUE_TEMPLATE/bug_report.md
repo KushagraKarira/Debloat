@@ -23,16 +23,20 @@ A clear and concise description of what you expected to happen.
 **Screenshots**
 If applicable, add screenshots to help explain your problem.
 
-**Desktop (please complete the following information):**
- - OS: [e.g. iOS]
- - Browser [e.g. chrome, safari]
- - Version [e.g. 22]
+**Environment (please complete the following):**
+ - Linux distro & version: [e.g. Ubuntu 24.04, Fedora 41, Arch Linux]
+ - Architecture: [e.g. `x86_64` or `aarch64`]
+ - Install method: [e.g. Prebuilt tarball, standalone binary, Flatpak, built from source]
+ - App version (`debloater --version`): [e.g. 2.0.0, 2.1.0]
+ - ADB version (`adb version`): [e.g. 35.0.2]
 
-**Smartphone (please complete the following information):**
- - Device: [e.g. iPhone6]
- - OS: [e.g. iOS8.1]
- - Browser [e.g. stock browser, safari]
- - Version [e.g. 22]
+**Android device (please complete the following):**
+ - Model / OEM: [e.g. Galaxy S24, POCO F6, Pixel 8]
+ - Android version / skin: [e.g. Android 15 / One UI 7]
+ - Connection: [e.g. USB / Wireless ADB]
+
+**Logs / Debug output**
+Paste relevant output from `debloater --devices`, the **Debug** tab, or terminal errors here.
 
 **Additional context**
-Add any other context about the problem here.
+Add any other context or screenshots about the problem here.
