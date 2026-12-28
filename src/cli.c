@@ -504,7 +504,7 @@ gboolean cli_try_run(int argc, char **argv, AppOptions *out_opts, int *out_exit_
 
     int rc = 0;
     if (!any_cli) {
-        goto cleanup_and_launch_gui;
+        goto done;
     }
 
     if (show_version) {
@@ -520,7 +520,9 @@ gboolean cli_try_run(int argc, char **argv, AppOptions *out_opts, int *out_exit_
             rc = 1;
             goto done;
         }
-        printf("Updated packages.ini (%u unique packages) at %s\n", count, packages_user_cache_path());
+        gchar *cache_path = packages_user_cache_path();
+        printf("Updated packages.ini (%u unique packages) at %s\n", count, cache_path);
+        g_free(cache_path);
     }
 
     if (pair_arg) {
@@ -591,7 +593,9 @@ gboolean cli_try_run(int argc, char **argv, AppOptions *out_opts, int *out_exit_
     }
 
 done:
-    *out_exit_code = rc;
+    if (any_cli && out_exit_code) {
+        *out_exit_code = rc;
+    }
     g_free(category);
     g_free(tag);
     g_free(risk);
@@ -602,18 +606,5 @@ done:
     g_strfreev(remove_pkgs);
     g_strfreev(disable_pkgs);
     g_strfreev(restore_pkgs);
-    return TRUE;
-
-cleanup_and_launch_gui:
-    g_free(category);
-    g_free(tag);
-    g_free(risk);
-    g_free(device_serial);
-    g_free(pair_arg);
-    g_free(connect_arg);
-    g_free(packages_path);
-    g_strfreev(remove_pkgs);
-    g_strfreev(disable_pkgs);
-    g_strfreev(restore_pkgs);
-    return FALSE;
+    return any_cli;
 }
