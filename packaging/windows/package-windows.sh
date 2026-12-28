@@ -120,7 +120,11 @@ elif command -v iscc >/dev/null 2>&1; then
 fi
 
 if [ -n "$ISCC" ]; then
-    "$ISCC" "/DMyAppVersion=${VERSION}" "/DStageDir=$(cygpath -w "$(pwd)/$STAGE")" "/DOutDir=$(cygpath -w "$(pwd)")" packaging/windows/installer.iss
+    MSYS2_ARG_CONV_EXCL='*' "$ISCC" \
+        "/DMyAppVersion=${VERSION}" \
+        "/DStageDir=$(cygpath -w "$(pwd)/$STAGE")" \
+        "/DOutDir=$(cygpath -w "$(pwd)")" \
+        "$(cygpath -w "$(pwd)/packaging/windows/installer.iss")"
     echo "Created debloater-${VERSION}-windows-x86_64-setup.exe"
 else
     echo "Note: Inno Setup (ISCC.exe) not found; skipped single-file installer .exe."
