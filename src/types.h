@@ -76,21 +76,15 @@ typedef struct {
 
 /**
  * AdbResult:
- * Output from an `adb` subprocess execution using portable GLib status fields
- * (works identically on Linux, Windows, and macOS without <sys/wait.h>).
+ * Output from an `adb` subprocess execution.
+ * @exit_status stores the raw wait status from g_subprocess_get_status(),
+ * suitable for WIFEXITED()/WEXITSTATUS()/WIFSIGNALED()/WTERMSIG().
  */
 typedef struct {
-    gboolean if_exited;
-    gint exit_code;
-    gboolean if_signaled;
-    gint term_sig;
+    gint exit_status;
     gchar *stdout_str;
     gchar *stderr_str;
 } AdbResult;
-
-static inline gboolean adb_result_ok(const AdbResult *res) {
-    return res && res->if_exited && res->exit_code == 0;
-}
 
 /**
  * AdbDeviceInfo:

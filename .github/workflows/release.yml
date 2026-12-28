@@ -15,7 +15,7 @@ permissions:
   contents: write
 
 jobs:
-  build-linux:
+  build:
     strategy:
       fail-fast: false
       matrix:
@@ -25,6 +25,7 @@ jobs:
           - arch: aarch64
             runner: ubuntu-24.04-arm
     runs-on: ${{ matrix.runner }}
+
     steps:
       - name: Checkout code
         uses: actions/checkout@v6
@@ -33,7 +34,9 @@ jobs:
         id: ver
         run: |
           TAG="${{ github.event.inputs.tag_name || github.ref_name }}"
-          echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
+          VER="${TAG#v}"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "version=$VER" >> "$GITHUB_OUTPUT"
 
       - name: Install Dependencies
         run: |
@@ -48,90 +51,16 @@ jobs:
           make APP_VERSION="${{ steps.ver.outputs.version }}" tarball
           cp debloater "debloater-linux-${{ matrix.arch }}"
 
-      - name: Upload Release Assets (linux-${{ matrix.arch }})
+      - name: Upload Release Assets (${{ matrix.arch }})
         uses: actions/upload-artifact@v7
         with:
-          name: release-linux-${{ matrix.arch }}
+          name: release-${{ matrix.arch }}
           path: |
             debloater-*-linux-*.tar.gz
             debloater-linux-${{ matrix.arch }}
 
-  build-windows:
-    runs-on: windows-latest
-    defaults:
-      run:
-        shell: msys2 {0}
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v6
-
-      - name: Determine Version
-        id: ver
-        run: |
-          TAG="${{ github.event.inputs.tag_name || github.ref_name }}"
-          echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
-
-      - name: Set up MSYS2 (UCRT64)
-        uses: msys2/setup-msys2@v2
-        with:
-          msystem: UCRT64
-          update: true
-          install: >-
-            mingw-w64-ucrt-x86_64-gcc
-            mingw-w64-ucrt-x86_64-pkgconf
-            mingw-w64-ucrt-x86_64-gtk4
-            mingw-w64-ucrt-x86_64-libadwaita
-            mingw-w64-ucrt-x86_64-librsvg
-            mingw-w64-ucrt-x86_64-python
-            make
-            zip
-
-      - name: Build, Test, and Package (Windows x86_64)
-        run: |
-          chmod +x packaging/windows/package-windows.sh
-          make APP_VERSION="${{ steps.ver.outputs.version }}"
-          make APP_VERSION="${{ steps.ver.outputs.version }}" test
-          make APP_VERSION="${{ steps.ver.outputs.version }}" tarball
-
-      - name: Upload Release Assets (windows-x86_64)
-        uses: actions/upload-artifact@v7
-        with:
-          name: release-windows-x86_64
-          path: |
-            debloater-*-windows-x86_64.zip
-            debloater-*-windows-x86_64-setup.exe
-
-  build-macos:
-    runs-on: macos-latest
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v6
-
-      - name: Determine Version
-        id: ver
-        run: |
-          TAG="${{ github.event.inputs.tag_name || github.ref_name }}"
-          echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
-
-      - name: Install Dependencies (Homebrew)
-        run: |
-          brew install gtk4 libadwaita pkg-config librsvg dylibbundler
-
-      - name: Build, Test, and Package (macOS arm64)
-        run: |
-          chmod +x packaging/macos/build-dmg.sh
-          make APP_VERSION="${{ steps.ver.outputs.version }}"
-          make APP_VERSION="${{ steps.ver.outputs.version }}" test
-          make APP_VERSION="${{ steps.ver.outputs.version }}" tarball
-
-      - name: Upload Release Assets (macos-arm64)
-        uses: actions/upload-artifact@v7
-        with:
-          name: release-macos-arm64
-          path: debloater-*-macos-*.dmg
-
   publish:
-    needs: [build-linux, build-windows, build-macos]
+    needs: build
     runs-on: ubuntu-latest
     steps:
       - name: Download Built Assets

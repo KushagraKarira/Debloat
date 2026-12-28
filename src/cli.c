@@ -14,6 +14,7 @@
 #include "undo.h"
 #include <stdio.h>
 #include <string.h>
+#include <sys/wait.h>
 
 static void print_json_escaped(const gchar *str) {
     putchar('"');
@@ -357,12 +358,12 @@ static int cmd_modify_packages(
             const gchar *enable_argv[] = {"adb", "-s", serial, "shell", "pm", "enable", "--user", "0", pkg, NULL};
             const gchar *install_argv[] = {"adb", "-s", serial, "shell", "cmd", "package", "install-existing", "--user", "0", pkg, NULL};
             AdbResult *res = adb_run_sync(was_disabled ? enable_argv : install_argv, &error);
-            gboolean ok = res && adb_output_is_restore_ok(adb_result_ok(res), res->stdout_str, res->stderr_str);
+            gboolean ok = res && adb_output_is_restore_ok(res->exit_status, res->stdout_str, res->stderr_str);
             if (!ok) {
                 adb_result_free(res);
                 g_clear_error(&error);
                 res = adb_run_sync(was_disabled ? install_argv : enable_argv, &error);
-                ok = res && adb_output_is_restore_ok(adb_result_ok(res), res->stdout_str, res->stderr_str);
+                ok = res && adb_output_is_restore_ok(res->exit_status, res->stdout_str, res->stderr_str);
             }
             if (ok) {
                 printf("Restored: %s (%s)\n", disp, pkg);
@@ -532,7 +533,7 @@ gboolean cli_try_run(int argc, char **argv, AppOptions *out_opts, int *out_exit_
         }
         gchar *addr = g_strdup_printf("%s:%s", parts[0], parts[1]);
         AdbResult *res = adb_pair_sync(addr, parts[2], &error);
-        if (adb_result_ok(res)) {
+        if (res && WIFEXITED(res->exit_status) && WEXITSTATUS(res->exit_status) == 0) {
             printf("%s\n", g_strstrip(res->stdout_str));
         } else {
             fprintf(stderr, "Pairing failed: %s\n",
@@ -548,7 +549,7 @@ gboolean cli_try_run(int argc, char **argv, AppOptions *out_opts, int *out_exit_
 
     if (connect_arg) {
         AdbResult *res = adb_connect_sync(connect_arg, &error);
-        if (adb_result_ok(res)) {
+        if (res && WIFEXITED(res->exit_status) && WEXITSTATUS(res->exit_status) == 0) {
             printf("%s\n", g_strstrip(res->stdout_str));
         } else {
             fprintf(stderr, "Connect failed: %s\n",

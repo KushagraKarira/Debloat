@@ -11,35 +11,8 @@
  */
 
 #include "adb.h"
-#include "platform.h"
 #include <string.h>
-
-static gchar **resolve_argv_adb(const gchar *const *argv) {
-    if (!argv || !argv[0]) return NULL;
-    guint n = g_strv_length((gchar **)argv);
-    gchar **copy = g_new(gchar *, n + 1);
-    if (g_strcmp0(argv[0], "adb") == 0) {
-        copy[0] = g_strdup(platform_resolve_adb());
-    } else {
-        copy[0] = g_strdup(argv[0]);
-    }
-    for (guint i = 1; i < n; i++) {
-        copy[i] = g_strdup(argv[i]);
-    }
-    copy[n] = NULL;
-    return copy;
-}
-
-static AdbResult *make_adb_result(GSubprocess *proc, gchar *stdout_buf, gchar *stderr_buf) {
-    AdbResult *result = g_new0(AdbResult, 1);
-    result->if_exited = g_subprocess_get_if_exited(proc);
-    result->exit_code = result->if_exited ? g_subprocess_get_exit_status(proc) : -1;
-    result->if_signaled = g_subprocess_get_if_signaled(proc);
-    result->term_sig = result->if_signaled ? g_subprocess_get_term_sig(proc) : 0;
-    result->stdout_str = stdout_buf ? stdout_buf : g_strdup("");
-    result->stderr_str = stderr_buf ? stderr_buf : g_strdup("");
-    return result;
-}
+#include <sys/wait.h>
 
 void adb_result_free(AdbResult *res) {
     if (!res) return;
@@ -74,7 +47,11 @@ static void on_subprocess_communicated(GObject *source_object, GAsyncResult *res
         g_free(stdout_buf);
         g_free(stderr_buf);
     } else {
-        g_task_return_pointer(ctx->task, make_adb_result(proc, stdout_buf, stderr_buf), (GDestroyNotify)adb_result_free);
+        AdbResult *result = g_new0(AdbResult, 1);
+        result->exit_status = g_subprocess_get_status(proc);
+        result->stdout_str = stdout_buf ? stdout_buf : g_strdup("");
+        result->stderr_str = stderr_buf ? stderr_buf : g_strdup("");
+        g_task_return_pointer(ctx->task, result, (GDestroyNotify)adb_result_free);
     }
 
     g_object_unref(ctx->task);
@@ -85,13 +62,11 @@ static void on_subprocess_communicated(GObject *source_object, GAsyncResult *res
 void adb_run_async(const gchar *const *argv, GAsyncReadyCallback callback, gpointer user_data) {
     GTask *task = g_task_new(NULL, NULL, callback, user_data);
     GError *error = NULL;
-    gchar **resolved = resolve_argv_adb(argv);
     GSubprocess *proc = g_subprocess_newv(
-        (const gchar *const *)resolved,
+        argv,
         G_SUBPROCESS_FLAGS_STDOUT_PIPE | G_SUBPROCESS_FLAGS_STDERR_PIPE,
         &error
     );
-    g_strfreev(resolved);
     if (error) {
         g_task_return_error(task, error);
         g_object_unref(task);
@@ -107,7 +82,7 @@ void adb_run_async(const gchar *const *argv, GAsyncReadyCallback callback, gpoin
 gboolean adb_parse_async_result(
     GObject *source_object,
     GAsyncResult *res,
-    gint *out_exit_code,
+    gint *out_exit_status,
     gchar **out_stdout,
     gchar **out_stderr,
     GError **error
@@ -116,9 +91,7 @@ gboolean adb_parse_async_result(
     AdbResult *result = g_task_propagate_pointer(G_TASK(res), error);
     if (!result) return FALSE;
 
-    if (out_exit_code) {
-        *out_exit_code = result->if_exited ? result->exit_code : -1;
-    }
+    if (out_exit_status) *out_exit_status = result->exit_status;
     if (out_stdout) {
         *out_stdout = result->stdout_str;
         result->stdout_str = NULL;
@@ -132,13 +105,11 @@ gboolean adb_parse_async_result(
 }
 
 AdbResult *adb_run_sync(const gchar *const *argv, GError **error) {
-    gchar **resolved = resolve_argv_adb(argv);
     GSubprocess *proc = g_subprocess_newv(
-        (const gchar *const *)resolved,
+        argv,
         G_SUBPROCESS_FLAGS_STDOUT_PIPE | G_SUBPROCESS_FLAGS_STDERR_PIPE,
         error
     );
-    g_strfreev(resolved);
     if (!proc) return NULL;
 
     gchar *stdout_buf = NULL;
@@ -150,7 +121,10 @@ AdbResult *adb_run_sync(const gchar *const *argv, GError **error) {
         return NULL;
     }
 
-    AdbResult *result = make_adb_result(proc, stdout_buf, stderr_buf);
+    AdbResult *result = g_new0(AdbResult, 1);
+    result->exit_status = g_subprocess_get_status(proc);
+    result->stdout_str = stdout_buf ? stdout_buf : g_strdup("");
+    result->stderr_str = stderr_buf ? stderr_buf : g_strdup("");
     g_object_unref(proc);
     return result;
 }
@@ -261,7 +235,7 @@ gboolean adb_output_is_disable_ok(const gchar *stdout_str) {
     return ok;
 }
 
-gboolean adb_output_is_restore_ok(gboolean exited_zero, const gchar *stdout_str, const gchar *stderr_str) {
+gboolean adb_output_is_restore_ok(gint exit_status, const gchar *stdout_str, const gchar *stderr_str) {
     if (!stdout_str) return FALSE;
     gchar *s = g_strdup(stdout_str);
     g_strstrip(s);
@@ -281,7 +255,7 @@ gboolean adb_output_is_restore_ok(gboolean exited_zero, const gchar *stdout_str,
                   (g_str_has_prefix(s, "Package") ||
                    g_str_has_prefix(s, "Enabled") ||
                    strstr(s, "installed for user") != NULL ||
-                   (exited_zero && stderr_empty));
+                   (WIFEXITED(exit_status) && WEXITSTATUS(exit_status) == 0 && stderr_empty));
     g_free(s);
     return ok;
 }
@@ -323,7 +297,7 @@ GPtrArray *adb_list_devices_sync(GError **error) {
     const gchar *argv[] = {"adb", "devices", NULL};
     AdbResult *res = adb_run_sync(argv, error);
     if (!res) return NULL;
-    if (!adb_result_ok(res)) {
+    if (!WIFEXITED(res->exit_status) || WEXITSTATUS(res->exit_status) != 0) {
         g_set_error(
             error, G_IO_ERROR, G_IO_ERROR_FAILED,
             "adb devices failed: %s",
