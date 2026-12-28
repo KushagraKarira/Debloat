@@ -23,6 +23,7 @@
 #include <adwaita.h>
 #include <gtk/gtk.h>
 #include <string.h>
+#include <sys/wait.h>
 
 typedef struct {
     PackageEntry *entry;   /* Owned metadata (resolved from packages.ini) */
@@ -359,7 +360,7 @@ static void on_wireless_pair_done(GObject *source, GAsyncResult *res, gpointer u
 
     gboolean ran = adb_parse_async_result(source, res, &exit_status, &stdout_str, &stderr_str, &error);
     if (!ctx->closed && ctx->status_label) {
-        if (ran && exit_status == 0) {
+        if (ran && WIFEXITED(exit_status) && WEXITSTATUS(exit_status) == 0) {
             gchar *msg = g_strdup_printf("Paired: %s", g_strstrip(stdout_str ? stdout_str : "Success"));
             gtk_label_set_text(GTK_LABEL(ctx->status_label), msg);
             g_free(msg);
@@ -405,7 +406,7 @@ static void on_wireless_connect_done(GObject *source, GAsyncResult *res, gpointe
     GError *error = NULL;
 
     gboolean ran = adb_parse_async_result(source, res, &exit_status, &stdout_str, &stderr_str, &error);
-    if (ran && exit_status == 0 &&
+    if (ran && WIFEXITED(exit_status) && WEXITSTATUS(exit_status) == 0 &&
         (!stdout_str || strstr(stdout_str, "failed") == NULL)) {
         gchar *msg = g_strdup_printf("%s", g_strstrip(stdout_str ? stdout_str : "Connected"));
         if (!ctx->closed && ctx->status_label) {
@@ -879,7 +880,7 @@ static void on_adb_devices_populated(GObject *source, GAsyncResult *res, gpointe
         return;
     }
 
-    if (exit_status != 0) {
+    if (!WIFEXITED(exit_status) || WEXITSTATUS(exit_status) != 0) {
         const gchar *err_detail = stderr_str ? g_strstrip(stderr_str) : "";
         gchar *msg = g_strdup_printf("ADB failed%s%s", *err_detail ? ": " : ".", *err_detail ? err_detail : "");
         gtk_label_set_text(GTK_LABEL(state->device_status_label), msg);
@@ -995,7 +996,7 @@ static void on_restore_enable_done(GObject *source, GAsyncResult *res, gpointer 
         return;
     }
 
-    if (ran && adb_output_is_restore_ok(exit_status == 0, stdout_str, stderr_str)) {
+    if (ran && adb_output_is_restore_ok(exit_status, stdout_str, stderr_str)) {
         gchar *msg = g_strdup_printf("Restored %s", ctx->item->entry->display_name);
         gtk_list_box_remove(GTK_LIST_BOX(ctx->state->uninstalled_list_box), ctx->item->uninstalled_list_row);
         ctx->state->uninstalled_app_list = g_list_remove(ctx->state->uninstalled_app_list, ctx->item);
@@ -1340,12 +1341,14 @@ static void on_debug_command_done(GObject *source, GAsyncResult *res, gpointer u
         if ((!stdout_str || !*stdout_str) && (!stderr_str || !*stderr_str)) {
             gtk_text_buffer_insert(state->debug_output_buffer, &iter, "--- COMMAND RAN WITH NO OUTPUT ---\n", -1);
         }
-        if (exit_status >= 0) {
-            gchar *exit_msg = g_strdup_printf("\n--- Exit Code: %d ---\n", exit_status);
+        if (WIFEXITED(exit_status)) {
+            gchar *exit_msg = g_strdup_printf("\n--- Exit Code: %d ---\n", WEXITSTATUS(exit_status));
             gtk_text_buffer_insert(state->debug_output_buffer, &iter, exit_msg, -1);
             g_free(exit_msg);
-        } else {
-            gtk_text_buffer_insert(state->debug_output_buffer, &iter, "\n--- Process Terminated Abnormally ---\n", -1);
+        } else if (WIFSIGNALED(exit_status)) {
+            gchar *exit_msg = g_strdup_printf("\n--- Terminated by Signal: %d ---\n", WTERMSIG(exit_status));
+            gtk_text_buffer_insert(state->debug_output_buffer, &iter, exit_msg, -1);
+            g_free(exit_msg);
         }
     }
 

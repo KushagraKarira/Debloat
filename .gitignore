@@ -1,15 +1,6 @@
 debloater
-debloater.exe
-debloater-cli.exe
 test_core
-test_core.exe
 resources.c
 debloater-*.tar.gz
-debloater-*.zip
-debloater-*.dmg
-debloater-*-setup.exe
-Android Debloater.app/
-dist-win/
-dist-mac/
 build-dir/
 .flatpak-builder/

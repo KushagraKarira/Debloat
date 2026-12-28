@@ -8,6 +8,7 @@
 #include <glib.h>
 #include <glib/gstdio.h>
 #include <string.h>
+#include <sys/wait.h>
 #include "../src/adb.h"
 #include "../src/packages.h"
 #include "../src/undo.h"
@@ -69,9 +70,9 @@ static void test_adb_output_helpers(void) {
     g_assert_true(adb_output_is_disable_ok("Package com.foo new state: disabled-user\n"));
     g_assert_false(adb_output_is_disable_ok("SecurityException: protected\n"));
 
-    g_assert_true(adb_output_is_restore_ok(TRUE, "Package com.foo installed for user: 0\n", ""));
-    g_assert_false(adb_output_is_restore_ok(TRUE, "Package com.foo doesn't exist\n", ""));
-    g_assert_false(adb_output_is_restore_ok(TRUE, "Failure [not installed]\n", ""));
+    g_assert_true(adb_output_is_restore_ok(0, "Package com.foo installed for user: 0\n", ""));
+    g_assert_false(adb_output_is_restore_ok(0, "Package com.foo doesn't exist\n", ""));
+    g_assert_false(adb_output_is_restore_ok(0, "Failure [not installed]\n", ""));
 }
 
 static void test_packages_shared_and_flags(void) {
