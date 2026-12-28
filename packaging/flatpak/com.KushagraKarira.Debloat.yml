@@ -1,23 +1,49 @@
-id: com.KushagraKarira.Debloat
+app-id: com.KushagraKarira.Debloat
 runtime: org.gnome.Platform
-runtime-version: '47'
+runtime-version: '51'
 sdk: org.gnome.Sdk
 command: debloater
+
 finish-args:
   - --share=ipc
-  - --share=network
   - --socket=wayland
   - --socket=fallback-x11
+  # Required for Wireless ADB pairing/connecting and packages.ini auto-fetch
+  - --share=network
+  # Required for USB ADB device access
   - --device=all
-  - --filesystem=home
-  - --talk-name=org.freedesktop.Flatpak
+  # For saving screenshots from the Experimental tab (uses ~/Pictures)
+  - --filesystem=xdg-pictures:rw
+
+cleanup:
+  - /include
+  - /lib/pkgconfig
+  - /share/pkgconfig
+  - '*.la'
+  - '*.a'
 
 modules:
+  # Google only publishes x86_64 Linux binaries for platform-tools.
+  # See flathub.json (only-arches: ["x86_64"]); supporting aarch64 on Flathub
+  # requires building android-tools from source (e.g. like flathub/io.github.IshuSinghSE.aurynk).
+  - name: adb
+    only-arches:
+      - x86_64
+    buildsystem: simple
+    build-commands:
+      - install -Dm755 adb /app/bin/adb
+    sources:
+      - type: archive
+        url: https://dl.google.com/android/repository/platform-tools_r34.0.5-linux.zip
+        sha256: 362f8f6218af0f4c61e5aaafb8e255a426c7a0ee00127dfab7371775081d3124
+
   - name: debloater
     buildsystem: simple
     build-commands:
-      - make PREFIX=/app
+      - make PREFIX=/app APP_VERSION=2.0.0
       - make PREFIX=/app install
     sources:
-      - type: dir
-        path: ../..
+      - type: git
+        url: https://github.com/KushagraKarira/Debloat.git
+        tag: v2.0.0
+        commit: be7db37492bf6df2f0909592eebee684d9d81549

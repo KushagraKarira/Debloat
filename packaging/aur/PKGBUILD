@@ -1,0 +1,31 @@
+# Maintainer: Kushagra Karira <https://github.com/KushagraKarira/Debloat>
+pkgname=android-debloater
+pkgver=2.0.0
+pkgrel=1
+pkgdesc="GTK4/Libadwaita GUI and headless CLI tool to debloat Android devices over ADB"
+arch=('x86_64' 'aarch64')
+url="https://github.com/KushagraKarira/Debloat"
+license=('GPL-3.0-or-later')
+depends=('gtk4' 'libadwaita' 'android-tools')
+makedepends=('gcc' 'make' 'pkgconf' 'glib2' 'git')
+optdepends=(
+    'curl: automatic packages.ini updates'
+    'wget: automatic packages.ini updates fallback'
+)
+source=("${pkgname}::git+${url}.git#tag=v${pkgver}")
+sha256sums=('SKIP')
+
+build() {
+    cd "${pkgname}"
+    make APP_VERSION="${pkgver}"
+}
+
+check() {
+    cd "${pkgname}"
+    make APP_VERSION="${pkgver}" test
+}
+
+package() {
+    cd "${pkgname}"
+    make DESTDIR="${pkgdir}" PREFIX=/usr install
+}
