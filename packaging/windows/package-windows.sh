@@ -2,12 +2,12 @@
 set -euo pipefail
 
 # Packages a self-contained portable Windows x86_64 bundle (no MSYS2 required).
-# Must be run inside an MSYS2 MINGW64 shell after `make`.
+# Must be run inside an MSYS2 UCRT64 shell after `make`.
 
 VERSION="${1:-2.0.0}"
 PKG_NAME="debloater-${VERSION}-windows-x86_64"
 STAGE="dist-win/${PKG_NAME}"
-MINGW_PREFIX="${MINGW_PREFIX:-/mingw64}"
+MINGW_PREFIX="${MINGW_PREFIX:-/ucrt64}"
 
 rm -rf dist-win
 mkdir -p "$STAGE" \
@@ -28,11 +28,13 @@ fi
 # Bundle all non-system DLL dependencies referenced by our executables and pixbuf loaders
 copy_deps() {
     local bin="$1"
-    ldd "$bin" 2>/dev/null | awk '/\/mingw64\/bin\// { print $3 }' | while read -r dll; do
-        if [ -f "$dll" ] && [ ! -f "$STAGE/$(basename "$dll")" ]; then
-            cp "$dll" "$STAGE/"
-        fi
-    done
+    ldd "$bin" 2>/dev/null \
+        | awk -v prefix="${MINGW_PREFIX}/bin/" 'index(tolower($3), tolower(prefix)) == 1 { print $3 }' \
+        | while read -r dll; do
+            if [ -f "$dll" ] && [ ! -f "$STAGE/$(basename "$dll")" ]; then
+                cp "$dll" "$STAGE/"
+            fi
+        done
 }
 
 copy_deps debloater.exe
@@ -45,9 +47,11 @@ if [ -d "$MINGW_PREFIX/lib/gdk-pixbuf-2.0/2.10.0/loaders" ]; then
         [ -f "$loader" ] && copy_deps "$loader"
     done
     if command -v gdk-pixbuf-query-loaders >/dev/null 2>&1; then
+        MINGW_WIN_PREFIX="$(cygpath -m "$MINGW_PREFIX" 2>/dev/null || echo "$MINGW_PREFIX")"
         gdk-pixbuf-query-loaders \
-            | sed "s|$MINGW_PREFIX/||g" \
-            | sed "s|\\\\|/|g" \
+            | sed 's|\\|/|g' \
+            | sed "s|${MINGW_WIN_PREFIX}/||gI" \
+            | sed "s|${MINGW_PREFIX}/||gI" \
             > "$STAGE/lib/gdk-pixbuf-2.0/2.10.0/loaders.cache" || true
     fi
 fi
