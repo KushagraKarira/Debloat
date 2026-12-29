@@ -127,8 +127,8 @@ Shared cross-OEM packages live once under `[Shared]` and are referenced via `@sh
 ## Screenshots
 
 <p align="center">
-  <img src="About.png" alt="Welcome to Android Debloater Dialog" width="48%" />
-  <img src="Screenshot.png" alt="Android Debloater Main Window" width="48%" />
+  <img src="1.png" alt="Welcome to Android Debloater Dialog" width="48%" />
+  <img src="2.png" alt="Android Debloater Main Window" width="48%" />
 </p>
 
 ## Contributing
