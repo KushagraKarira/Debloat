@@ -59,6 +59,14 @@ struct _ExperimentalView {
     GtkWidget *stay_awake_row;
     GtkWidget *grant_pkg_entry;
 
+    /* Samsung / One UI */
+    GtkWidget *sam_low_heat_row;
+    GtkWidget *sam_call_extra_vol_row;
+    GtkWidget *sam_call_noise_red_row;
+    GtkWidget *sam_call_answer_vib_row;
+    GtkWidget *sam_call_end_vib_row;
+    GtkWidget *sam_swipe_call_row;
+
     /* Widgets disabled when no device is connected */
     GPtrArray *device_groups;
 };
@@ -514,6 +522,24 @@ static void on_phantom_restore_clicked(GtkButton *btn, ExperimentalView *view) {
     );
 }
 
+static void on_game_temp_disable_clicked(GtkButton *btn, ExperimentalView *view) {
+    (void)btn;
+    ask_confirm_shell(
+        view,
+        "Disable Game Auto Temperature Control?",
+        "Sets secure setting 'game_auto_temperature_control' to 0, reducing Samsung GOS thermal throttling during games.\n\nYour device may run warmer and drain battery faster. Use Restore anytime to re-enable it.",
+        "Disable",
+        "Disable Game Auto Temperature Control",
+        "settings put secure game_auto_temperature_control 0",
+        TRUE
+    );
+}
+
+static void on_game_temp_restore_clicked(GtkButton *btn, ExperimentalView *view) {
+    (void)btn;
+    run_setting_put(view, "Restore Game Auto Temperature Control", "secure", "game_auto_temperature_control", "1");
+}
+
 static void on_grant_secure_clicked(GtkButton *btn, ExperimentalView *view) {
     (void)btn;
     if (!ensure_device(view)) return;
@@ -781,6 +807,12 @@ static void on_device_state_read(GObject *source, GAsyncResult *res, gpointer us
             }
         }
     }
+    if (n > 11) adw_switch_row_set_active(ADW_SWITCH_ROW(view->sam_low_heat_row), val_is_one(lines[11]));
+    if (n > 12) adw_switch_row_set_active(ADW_SWITCH_ROW(view->sam_call_extra_vol_row), val_is_one(lines[12]));
+    if (n > 13) adw_switch_row_set_active(ADW_SWITCH_ROW(view->sam_call_noise_red_row), val_is_one(lines[13]));
+    if (n > 14) adw_switch_row_set_active(ADW_SWITCH_ROW(view->sam_call_answer_vib_row), val_is_one(lines[14]));
+    if (n > 15) adw_switch_row_set_active(ADW_SWITCH_ROW(view->sam_call_end_vib_row), val_is_one(lines[15]));
+    if (n > 16) adw_switch_row_set_active(ADW_SWITCH_ROW(view->sam_swipe_call_row), val_is_one(lines[16]));
 
     view->updating_ui = FALSE;
     g_strfreev(lines);
@@ -823,7 +855,13 @@ void experimental_set_device(ExperimentalView *view, const gchar *device_id) {
         "settings get global verifier_verify_adb_installs; "
         "settings get global stay_on_while_plugged_in; "
         "settings get global private_dns_mode; "
-        "settings get global private_dns_specifier",
+        "settings get global private_dns_specifier; "
+        "settings get global sem_low_heat_mode; "
+        "settings get system call_extra_volume; "
+        "settings get system call_noise_reduction; "
+        "settings get system call_answer_vib; "
+        "settings get system call_end_vib; "
+        "settings get global swipe_to_call_message",
         NULL
     };
     adb_run_async(argv, on_device_state_read, ctx);
@@ -1094,7 +1132,38 @@ ExperimentalView *experimental_new(
     add_menu_row(view, menus, "Usage Access Settings", "Inspect which apps can read app usage stats", "am start -a android.settings.USAGE_ACCESS_SETTINGS");
     add_menu_row(view, menus, "All Apps Settings", "Open system app manager", "am start -a android.settings.APPLICATION_SETTINGS");
 
-    /* 5. Battery, Speed & Maintenance */
+    /* 5. Samsung / One UI */
+    AdwPreferencesGroup *samsung = make_group(
+        view, "Samsung / One UI",
+        "One UI hidden menus, thermal helpers, and call/contacts tweaks (Samsung devices only; varies by One UI version)."
+    );
+    /* Single-quote the component so Android's /system/bin/sh preserves '$DexModeActivity'. */
+    add_menu_row(view, samsung, "Samsung DeX (Hidden Menu)", "Open One UI DeX settings on unsupported Galaxy devices to connect wirelessly (Miracast)", "am start -n 'com.android.settings/com.android.settings.Settings$DexModeActivity'");
+
+    view->sam_low_heat_row = add_setting_switch_row(view, samsung, "Low Heat Mode", "Enable Samsung's low-heat thermal management mode (sem_low_heat_mode)", "global", "sem_low_heat_mode", "1", "0");
+
+    GtkWidget *gos_row = adw_action_row_new();
+    adw_preferences_row_set_use_markup(ADW_PREFERENCES_ROW(gos_row), FALSE);
+    adw_preferences_row_set_title(ADW_PREFERENCES_ROW(gos_row), "Game Auto Temperature Control (GOS)");
+    adw_action_row_set_subtitle(ADW_ACTION_ROW(gos_row), "Reduce thermal throttling in games (may run warmer; confirm before disabling)");
+    GtkWidget *gos_restore = gtk_button_new_with_label("Restore");
+    gtk_widget_set_valign(gos_restore, GTK_ALIGN_CENTER);
+    gtk_widget_add_css_class(gos_restore, "flat");
+    g_signal_connect(gos_restore, "clicked", G_CALLBACK(on_game_temp_restore_clicked), view);
+    GtkWidget *gos_disable = gtk_button_new_with_label("Disable");
+    gtk_widget_set_valign(gos_disable, GTK_ALIGN_CENTER);
+    g_signal_connect(gos_disable, "clicked", G_CALLBACK(on_game_temp_disable_clicked), view);
+    adw_action_row_add_suffix(ADW_ACTION_ROW(gos_row), gos_restore);
+    adw_action_row_add_suffix(ADW_ACTION_ROW(gos_row), gos_disable);
+    adw_preferences_group_add(samsung, gos_row);
+
+    view->sam_call_extra_vol_row = add_setting_switch_row(view, samsung, "Extra Call Volume", "Enable boosted earpiece/speaker volume during calls", "system", "call_extra_volume", "1", "0");
+    view->sam_call_noise_red_row = add_setting_switch_row(view, samsung, "Call Noise Reduction", "Suppress background noise during voice calls", "system", "call_noise_reduction", "1", "0");
+    view->sam_call_answer_vib_row = add_setting_switch_row(view, samsung, "Vibrate on Call Answer", "Vibrate when an outgoing call is answered", "system", "call_answer_vib", "1", "0");
+    view->sam_call_end_vib_row = add_setting_switch_row(view, samsung, "Vibrate on Call End", "Vibrate when a call disconnects", "system", "call_end_vib", "1", "0");
+    view->sam_swipe_call_row = add_setting_switch_row(view, samsung, "Swipe to Call or Message", "Swipe right/left on a contact in Samsung Contacts/Phone", "global", "swipe_to_call_message", "1", "0");
+
+    /* 6. Battery, Speed & Maintenance */
     AdwPreferencesGroup *maint = make_group(
         view, "Battery, Speed & Maintenance",
         "One-click diagnostics, cache cleanup, and post-OTA optimization."
@@ -1155,7 +1224,7 @@ ExperimentalView *experimental_new(
     adw_action_row_add_suffix(ADW_ACTION_ROW(shot_row), shot_btn);
     adw_preferences_group_add(maint, shot_row);
 
-    /* 6. Reboot & Reset */
+    /* 7. Reboot & Reset */
     AdwPreferencesGroup *reboot = make_group(
         view, "Reboot & Safety Reset",
         "All reboot and reset actions ask for confirmation first."
