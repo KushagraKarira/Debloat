@@ -39,18 +39,13 @@ struct _ExperimentalView {
 
     /* Display & animations */
     GtkWidget *anim_combo;
-    GtkWidget *dark_combo;
     GtkWidget *show_touches_row;
     GtkWidget *pointer_loc_row;
     GtkWidget *dpi_entry;
     GtkWidget *refresh_entry;
     GtkWidget *icon_blacklist_entry;
 
-    /* Privacy & network */
-    GtkWidget *dns_combo;
-    GtkWidget *dns_custom_entry;
-    GtkWidget *wifi_scan_row;
-    GtkWidget *ble_scan_row;
+    /* Network & ADB flags */
     GtkWidget *mobile_always_row;
     GtkWidget *captive_portal_row;
     GtkWidget *adb_verify_row;
@@ -61,11 +56,6 @@ struct _ExperimentalView {
 
     /* Samsung / One UI */
     GtkWidget *sam_low_heat_row;
-    GtkWidget *sam_call_extra_vol_row;
-    GtkWidget *sam_call_noise_red_row;
-    GtkWidget *sam_call_answer_vib_row;
-    GtkWidget *sam_call_end_vib_row;
-    GtkWidget *sam_swipe_call_row;
 
     /* Widgets disabled when no device is connected */
     GPtrArray *device_groups;
@@ -363,16 +353,6 @@ static void on_apply_anim_clicked(GtkButton *btn, ExperimentalView *view) {
     g_free(cmd);
 }
 
-static void on_apply_dark_clicked(GtkButton *btn, ExperimentalView *view) {
-    (void)btn;
-    static const gchar *modes[] = {"auto", "no", "yes"};
-    guint sel = adw_combo_row_get_selected(ADW_COMBO_ROW(view->dark_combo));
-    if (sel >= G_N_ELEMENTS(modes)) return;
-    if (!ensure_device(view)) return;
-    const gchar *argv[] = {"adb", "-s", view->device_id, "shell", "cmd", "uimode", "night", modes[sel], NULL};
-    run_device_cmd(view, "Dark mode", argv);
-}
-
 static void on_apply_dpi_clicked(GtkButton *btn, ExperimentalView *view) {
     (void)btn;
     if (!ensure_device(view)) return;
@@ -470,38 +450,6 @@ static void on_demo_on_clicked(GtkButton *btn, ExperimentalView *view) {
 static void on_demo_off_clicked(GtkButton *btn, ExperimentalView *view) {
     (void)btn;
     run_shell_cmd(view, "Exit Demo Mode", "am broadcast -a com.android.systemui.demo -e command exit");
-}
-
-static void on_apply_dns_clicked(GtkButton *btn, ExperimentalView *view) {
-    (void)btn;
-    if (!ensure_device(view)) return;
-    guint sel = adw_combo_row_get_selected(ADW_COMBO_ROW(view->dns_combo));
-    if (sel == 0) {
-        run_setting_put(view, "Private DNS: Off", "global", "private_dns_mode", "off");
-        return;
-    }
-    if (sel == 1) {
-        run_setting_put(view, "Private DNS: Automatic", "global", "private_dns_mode", "opportunistic");
-        return;
-    }
-    const gchar *host = NULL;
-    if (sel == 2) host = "dns.adguard-dns.com";
-    else if (sel == 3) host = "dns.quad9.net";
-    else if (sel == 4) host = "one.one.one.one";
-    else host = gtk_editable_get_text(GTK_EDITABLE(view->dns_custom_entry));
-
-    if (!host || !is_valid_token_chars(host, ".-")) {
-        emit_toast(view, "Enter a valid Private DNS hostname (e.g. abc123.dns.nextdns.io).");
-        return;
-    }
-    gchar *cmd = g_strdup_printf(
-        "settings put global private_dns_mode hostname && settings put global private_dns_specifier %s",
-        host
-    );
-    gchar *label = g_strdup_printf("Private DNS (%s)", host);
-    run_shell_cmd(view, label, cmd);
-    g_free(label);
-    g_free(cmd);
 }
 
 static void on_phantom_disable_clicked(GtkButton *btn, ExperimentalView *view) {
@@ -786,33 +734,11 @@ static void on_device_state_read(GObject *source, GAsyncResult *res, gpointer us
     }
     if (n > 1) adw_switch_row_set_active(ADW_SWITCH_ROW(view->show_touches_row), val_is_one(lines[1]));
     if (n > 2) adw_switch_row_set_active(ADW_SWITCH_ROW(view->pointer_loc_row), val_is_one(lines[2]));
-    if (n > 3) adw_switch_row_set_active(ADW_SWITCH_ROW(view->wifi_scan_row), val_is_one(lines[3]));
-    if (n > 4) adw_switch_row_set_active(ADW_SWITCH_ROW(view->ble_scan_row), val_is_one(lines[4]));
-    if (n > 5) adw_switch_row_set_active(ADW_SWITCH_ROW(view->mobile_always_row), val_is_one(lines[5]));
-    if (n > 6) adw_switch_row_set_active(ADW_SWITCH_ROW(view->captive_portal_row), val_is_one(lines[6]));
-    if (n > 7) adw_switch_row_set_active(ADW_SWITCH_ROW(view->adb_verify_row), val_is_one(lines[7]));
-    if (n > 8) adw_switch_row_set_active(ADW_SWITCH_ROW(view->stay_awake_row), g_strcmp0(lines[8], "0") != 0 && g_strcmp0(lines[8], "null") != 0);
-    if (n > 9) {
-        if (g_strcmp0(lines[9], "off") == 0) adw_combo_row_set_selected(ADW_COMBO_ROW(view->dns_combo), 0);
-        else if (g_strcmp0(lines[9], "opportunistic") == 0) adw_combo_row_set_selected(ADW_COMBO_ROW(view->dns_combo), 1);
-        else if (g_strcmp0(lines[9], "hostname") == 0 && n > 10) {
-            if (g_strcmp0(lines[10], "dns.adguard-dns.com") == 0) adw_combo_row_set_selected(ADW_COMBO_ROW(view->dns_combo), 2);
-            else if (g_strcmp0(lines[10], "dns.quad9.net") == 0) adw_combo_row_set_selected(ADW_COMBO_ROW(view->dns_combo), 3);
-            else if (g_strcmp0(lines[10], "one.one.one.one") == 0) adw_combo_row_set_selected(ADW_COMBO_ROW(view->dns_combo), 4);
-            else {
-                adw_combo_row_set_selected(ADW_COMBO_ROW(view->dns_combo), 5);
-                if (g_strcmp0(lines[10], "null") != 0) {
-                    gtk_editable_set_text(GTK_EDITABLE(view->dns_custom_entry), lines[10]);
-                }
-            }
-        }
-    }
-    if (n > 11) adw_switch_row_set_active(ADW_SWITCH_ROW(view->sam_low_heat_row), val_is_one(lines[11]));
-    if (n > 12) adw_switch_row_set_active(ADW_SWITCH_ROW(view->sam_call_extra_vol_row), val_is_one(lines[12]));
-    if (n > 13) adw_switch_row_set_active(ADW_SWITCH_ROW(view->sam_call_noise_red_row), val_is_one(lines[13]));
-    if (n > 14) adw_switch_row_set_active(ADW_SWITCH_ROW(view->sam_call_answer_vib_row), val_is_one(lines[14]));
-    if (n > 15) adw_switch_row_set_active(ADW_SWITCH_ROW(view->sam_call_end_vib_row), val_is_one(lines[15]));
-    if (n > 16) adw_switch_row_set_active(ADW_SWITCH_ROW(view->sam_swipe_call_row), val_is_one(lines[16]));
+    if (n > 3) adw_switch_row_set_active(ADW_SWITCH_ROW(view->mobile_always_row), val_is_one(lines[3]));
+    if (n > 4) adw_switch_row_set_active(ADW_SWITCH_ROW(view->captive_portal_row), val_is_one(lines[4]));
+    if (n > 5) adw_switch_row_set_active(ADW_SWITCH_ROW(view->adb_verify_row), val_is_one(lines[5]));
+    if (n > 6) adw_switch_row_set_active(ADW_SWITCH_ROW(view->stay_awake_row), g_strcmp0(lines[6], "0") != 0 && g_strcmp0(lines[6], "null") != 0);
+    if (n > 7) adw_switch_row_set_active(ADW_SWITCH_ROW(view->sam_low_heat_row), val_is_one(lines[7]));
 
     view->updating_ui = FALSE;
     g_strfreev(lines);
@@ -848,20 +774,11 @@ void experimental_set_device(ExperimentalView *view, const gchar *device_id) {
         "settings get global window_animation_scale; "
         "settings get system show_touches; "
         "settings get system pointer_location; "
-        "settings get global wifi_scan_always_enabled; "
-        "settings get global ble_scan_always_enabled; "
         "settings get global mobile_data_always_on; "
         "settings get global captive_portal_detection_enabled; "
         "settings get global verifier_verify_adb_installs; "
         "settings get global stay_on_while_plugged_in; "
-        "settings get global private_dns_mode; "
-        "settings get global private_dns_specifier; "
-        "settings get global sem_low_heat_mode; "
-        "settings get system call_extra_volume; "
-        "settings get system call_noise_reduction; "
-        "settings get system call_answer_vib; "
-        "settings get system call_end_vib; "
-        "settings get global swipe_to_call_message",
+        "settings get global sem_low_heat_mode",
         NULL
     };
     adb_run_async(argv, on_device_state_read, ctx);
@@ -942,16 +859,6 @@ ExperimentalView *experimental_new(
     adw_action_row_add_suffix(ADW_ACTION_ROW(view->anim_combo), anim_btn);
     adw_preferences_group_add(disp, view->anim_combo);
 
-    const char *dark_items[] = {"Auto", "Light", "Dark", NULL};
-    view->dark_combo = adw_combo_row_new();
-    adw_preferences_row_set_title(ADW_PREFERENCES_ROW(view->dark_combo), "System Theme (Night Mode)");
-    adw_combo_row_set_model(ADW_COMBO_ROW(view->dark_combo), G_LIST_MODEL(gtk_string_list_new(dark_items)));
-    GtkWidget *dark_btn = gtk_button_new_with_label("Apply");
-    gtk_widget_set_valign(dark_btn, GTK_ALIGN_CENTER);
-    g_signal_connect(dark_btn, "clicked", G_CALLBACK(on_apply_dark_clicked), view);
-    adw_action_row_add_suffix(ADW_ACTION_ROW(view->dark_combo), dark_btn);
-    adw_preferences_group_add(disp, view->dark_combo);
-
     view->show_touches_row = add_setting_switch_row(view, disp, "Show Touches", "Display visual tap indicators on screen", "system", "show_touches", "1", "0");
     view->pointer_loc_row = add_setting_switch_row(view, disp, "Pointer Location", "Overlay touch coordinates and trails", "system", "pointer_location", "1", "0");
 
@@ -1024,30 +931,12 @@ ExperimentalView *experimental_new(
     adw_action_row_add_suffix(ADW_ACTION_ROW(demo_row), demo_on);
     adw_preferences_group_add(disp, demo_row);
 
-    /* 2. Privacy, Ads & Network */
+    /* 2. Network & ADB Flags */
     AdwPreferencesGroup *priv = make_group(
-        view, "Privacy, Ads & Network",
-        "Block ads system-wide with Private DNS and reduce background radio scanning."
+        view, "Network & ADB Flags",
+        "ADB-only and Developer Options flags not exposed in normal Settings."
     );
 
-    const char *dns_items[] = {"Off", "Automatic", "AdGuard DNS (Ad-blocking)", "Quad9", "Cloudflare", "Custom Hostname", NULL};
-    view->dns_combo = adw_combo_row_new();
-    adw_preferences_row_set_title(ADW_PREFERENCES_ROW(view->dns_combo), "Private DNS");
-    adw_action_row_set_subtitle(ADW_ACTION_ROW(view->dns_combo), "DNS-over-TLS ad/tracker blocking without VPN battery drain");
-    adw_combo_row_set_model(ADW_COMBO_ROW(view->dns_combo), G_LIST_MODEL(gtk_string_list_new(dns_items)));
-    GtkWidget *dns_btn = gtk_button_new_with_label("Apply");
-    gtk_widget_set_valign(dns_btn, GTK_ALIGN_CENTER);
-    gtk_widget_add_css_class(dns_btn, "suggested-action");
-    g_signal_connect(dns_btn, "clicked", G_CALLBACK(on_apply_dns_clicked), view);
-    adw_action_row_add_suffix(ADW_ACTION_ROW(view->dns_combo), dns_btn);
-    adw_preferences_group_add(priv, view->dns_combo);
-
-    view->dns_custom_entry = adw_entry_row_new();
-    adw_preferences_row_set_title(ADW_PREFERENCES_ROW(view->dns_custom_entry), "Custom Private DNS Hostname (for NextDNS etc.)");
-    adw_preferences_group_add(priv, view->dns_custom_entry);
-
-    view->wifi_scan_row = add_setting_switch_row(view, priv, "Wi-Fi Background Scanning", "Allow apps to scan Wi-Fi even when Wi-Fi is off", "global", "wifi_scan_always_enabled", "1", "0");
-    view->ble_scan_row = add_setting_switch_row(view, priv, "Bluetooth Background Scanning", "Allow apps to scan BLE beacons when Bluetooth is off", "global", "ble_scan_always_enabled", "1", "0");
     view->mobile_always_row = add_setting_switch_row(view, priv, "Mobile Data Always Active", "Keep cellular radio powered while connected to Wi-Fi", "global", "mobile_data_always_on", "1", "0");
     view->captive_portal_row = add_setting_switch_row(view, priv, "Captive Portal Detection", "Disable to silence 'Connected, no internet' prompts", "global", "captive_portal_detection_enabled", "1", "0");
     view->adb_verify_row = add_setting_switch_row(view, priv, "Verify ADB Installs", "Check sideloaded APKs installed via ADB", "global", "verifier_verify_adb_installs", "1", "0");
@@ -1125,17 +1014,12 @@ ExperimentalView *experimental_new(
         "Launch built-in Android menus (availability varies by OEM and Android version)."
     );
     add_menu_row(view, menus, "Radio / Testing Info (*#*#4636#*#*)", "View signal bands, IMS/VoLTE, and preferred network type", "am start -n com.android.phone/.settings.RadioInfo");
-    add_menu_row(view, menus, "Notification History", "Browse recently dismissed notifications", "am start -a android.settings.NOTIFICATION_HISTORY");
     add_menu_row(view, menus, "System UI Tuner", "Hidden stock Android status bar settings", "am start -n com.android.systemui/.tuner.TunerActivity");
-    add_menu_row(view, menus, "Developer Options", "Jump directly to Developer options on device", "am start -a android.settings.APPLICATION_DEVELOPMENT_SETTINGS");
-    add_menu_row(view, menus, "Battery Saver Settings", "Open battery saver scheduling and preferences", "am start -a android.settings.BATTERY_SAVER_SETTINGS");
-    add_menu_row(view, menus, "Usage Access Settings", "Inspect which apps can read app usage stats", "am start -a android.settings.USAGE_ACCESS_SETTINGS");
-    add_menu_row(view, menus, "All Apps Settings", "Open system app manager", "am start -a android.settings.APPLICATION_SETTINGS");
 
     /* 5. Samsung / One UI */
     AdwPreferencesGroup *samsung = make_group(
         view, "Samsung / One UI",
-        "One UI hidden menus, thermal helpers, and call/contacts tweaks (Samsung devices only; varies by One UI version)."
+        "Hidden One UI menus and thermal controls (Samsung devices only; varies by One UI version)."
     );
     /* Single-quote the component so Android's /system/bin/sh preserves '$DexModeActivity'. */
     add_menu_row(view, samsung, "Samsung DeX (Hidden Menu)", "Open One UI DeX settings on unsupported Galaxy devices to connect wirelessly (Miracast)", "am start -n 'com.android.settings/com.android.settings.Settings$DexModeActivity'");
@@ -1156,12 +1040,6 @@ ExperimentalView *experimental_new(
     adw_action_row_add_suffix(ADW_ACTION_ROW(gos_row), gos_restore);
     adw_action_row_add_suffix(ADW_ACTION_ROW(gos_row), gos_disable);
     adw_preferences_group_add(samsung, gos_row);
-
-    view->sam_call_extra_vol_row = add_setting_switch_row(view, samsung, "Extra Call Volume", "Enable boosted earpiece/speaker volume during calls", "system", "call_extra_volume", "1", "0");
-    view->sam_call_noise_red_row = add_setting_switch_row(view, samsung, "Call Noise Reduction", "Suppress background noise during voice calls", "system", "call_noise_reduction", "1", "0");
-    view->sam_call_answer_vib_row = add_setting_switch_row(view, samsung, "Vibrate on Call Answer", "Vibrate when an outgoing call is answered", "system", "call_answer_vib", "1", "0");
-    view->sam_call_end_vib_row = add_setting_switch_row(view, samsung, "Vibrate on Call End", "Vibrate when a call disconnects", "system", "call_end_vib", "1", "0");
-    view->sam_swipe_call_row = add_setting_switch_row(view, samsung, "Swipe to Call or Message", "Swipe right/left on a contact in Samsung Contacts/Phone", "global", "swipe_to_call_message", "1", "0");
 
     /* 6. Battery, Speed & Maintenance */
     AdwPreferencesGroup *maint = make_group(
