@@ -11,6 +11,7 @@
 #include <sys/wait.h>
 #include "../src/adb.h"
 #include "../src/packages.h"
+#include "../src/qr.h"
 #include "../src/undo.h"
 
 static void test_parse_devices_output(void) {
@@ -157,12 +158,91 @@ static void test_undo_round_trip(void) {
     g_free(path);
 }
 
+static void test_extract_host(void) {
+    gchar *h = NULL;
+
+    h = adb_extract_host("192.168.1.10:37123");
+    g_assert_cmpstr(h, ==, "192.168.1.10");
+    g_free(h);
+
+    h = adb_extract_host("  192.168.1.10:  ");
+    g_assert_cmpstr(h, ==, "192.168.1.10");
+    g_free(h);
+
+    h = adb_extract_host("10.0.0.5");
+    g_assert_cmpstr(h, ==, "10.0.0.5");
+    g_free(h);
+
+    h = adb_extract_host("[fe80::1]:41235");
+    g_assert_cmpstr(h, ==, "[fe80::1]");
+    g_free(h);
+
+    h = adb_extract_host("fe80::1");
+    g_assert_cmpstr(h, ==, "[fe80::1]");
+    g_free(h);
+
+    g_assert_null(adb_extract_host(""));
+    g_assert_null(adb_extract_host("   "));
+    g_assert_null(adb_extract_host(":37123"));
+    g_assert_null(adb_extract_host("[]:37123"));
+    g_assert_null(adb_extract_host(NULL));
+}
+
+static void test_parse_mdns_services(void) {
+    const gchar *sample =
+        "List of discovered mdns services\n"
+        "studio-1a2b3c4d\t_adb-tls-pairing._tcp\t192.168.1.10:37123\n"
+        "studio-1a2b3c4d   _adb-tls-pairing._tcp.   [fe80::1]:37123\n"
+        "adb-R5CT1234AB-XyZ\t_adb-tls-connect._tcp\t192.168.1.10:41235\n"
+        "malformed-line\n"
+        "\n";
+
+    GPtrArray *pairing = adb_parse_mdns_services_output(sample, "_adb-tls-pairing._tcp");
+    g_assert_cmpuint(pairing->len, ==, 2);
+    AdbMdnsService *p0 = g_ptr_array_index(pairing, 0);
+    g_assert_cmpstr(p0->instance, ==, "studio-1a2b3c4d");
+    g_assert_cmpstr(p0->service_type, ==, "_adb-tls-pairing._tcp");
+    g_assert_cmpstr(p0->address, ==, "192.168.1.10:37123");
+    AdbMdnsService *p1 = g_ptr_array_index(pairing, 1);
+    g_assert_cmpstr(p1->address, ==, "[fe80::1]:37123");
+    g_ptr_array_free(pairing, TRUE);
+
+    GPtrArray *connect = adb_parse_mdns_services_output(sample, "_adb-tls-connect._tcp");
+    g_assert_cmpuint(connect->len, ==, 1);
+    AdbMdnsService *c0 = g_ptr_array_index(connect, 0);
+    g_assert_cmpstr(c0->address, ==, "192.168.1.10:41235");
+    g_ptr_array_free(connect, TRUE);
+}
+
+static void test_qr_encode(void) {
+    const char *payload = "WIFI:T:ADB;S:studio-1a2b3c4d;P:aB3dE5gH7jK9;;";
+    QrCode qr;
+    g_assert_true(qr_encode((const uint8_t *)payload, strlen(payload), &qr));
+    g_assert_cmpint(qr.version, ==, 4);
+    g_assert_cmpint(qr.size, ==, 33);
+
+    /* Top-left finder corners and dark module must be dark */
+    g_assert_true(qr_get_module(&qr, 0, 0));
+    g_assert_true(qr_get_module(&qr, 6, 0));
+    g_assert_true(qr_get_module(&qr, 0, 6));
+    g_assert_true(qr_get_module(&qr, 3, 3));
+    g_assert_false(qr_get_module(&qr, 1, 1));
+    g_assert_true(qr_get_module(&qr, 8, 4 * qr.version + 9));
+
+    /* Payloads > 62 bytes must be rejected */
+    const uint8_t big[63] = {0};
+    g_assert_false(qr_encode(big, sizeof(big), &qr));
+}
+
 int main(int argc, char **argv) {
     g_test_init(&argc, &argv, NULL);
     g_test_add_func("/adb/parse_devices", test_parse_devices_output);
     g_test_add_func("/adb/parse_installed", test_parse_installed_packages);
     g_test_add_func("/adb/oem_matching", test_oem_matching_brand_priority);
     g_test_add_func("/adb/output_helpers", test_adb_output_helpers);
+    g_test_add_func("/adb/extract_host", test_extract_host);
+    g_test_add_func("/adb/parse_mdns_services", test_parse_mdns_services);
+    g_test_add_func("/qr/encode", test_qr_encode);
     g_test_add_func("/packages/shared_and_flags", test_packages_shared_and_flags);
     g_test_add_func("/packages/rejects_garbage", test_packages_rejects_garbage);
     g_test_add_func("/undo/round_trip", test_undo_round_trip);
