@@ -353,6 +353,7 @@ typedef struct {
     WirelessQrState qr_state;
     guint poll_timer_id;
     guint mdns_gen;
+    guint pair_poll_ticks;
     guint connect_poll_ticks;
     gboolean mdns_in_flight;
 } WirelessDialogCtx;
@@ -738,7 +739,22 @@ static gboolean on_wireless_mdns_poll_tick(gpointer user_data) {
         return G_SOURCE_REMOVE;
     }
 
-    if (ctx->qr_state == QR_STATE_WAITING_CONNECT) {
+    if (ctx->qr_state == QR_STATE_WAITING_PAIR) {
+        ctx->pair_poll_ticks++;
+        if (ctx->pair_poll_ticks > 40) {
+            /* ~60s timeout: stop polling and show actionable troubleshooting hints. */
+            ctx->mdns_gen++;
+            ctx->poll_timer_id = 0;
+            ctx->qr_state = QR_STATE_ERROR;
+            wireless_set_qr_status(
+                ctx,
+                "Timed out waiting for phone pairing broadcast. Check same Wi-Fi, "
+                "UDP 5353 firewall, or router multicast/AP isolation — tap New QR "
+                "or use the Code tab."
+            );
+            return G_SOURCE_REMOVE;
+        }
+    } else if (ctx->qr_state == QR_STATE_WAITING_CONNECT) {
         ctx->connect_poll_ticks++;
         if (ctx->connect_poll_ticks > 10) {
             /* ~15s timeout: leave "<host>:" prefilled so user only types the port. */
@@ -772,6 +788,11 @@ static gboolean on_wireless_mdns_poll_tick(gpointer user_data) {
 static void wireless_start_mdns_poll(WirelessDialogCtx *ctx, WirelessQrState state) {
     wireless_stop_mdns_poll(ctx);
     ctx->qr_state = state;
+    if (state == QR_STATE_WAITING_PAIR) {
+        ctx->pair_poll_ticks = 0;
+    } else if (state == QR_STATE_WAITING_CONNECT) {
+        ctx->connect_poll_ticks = 0;
+    }
     /* Trigger an immediate check before starting the periodic timer. */
     if (!ctx->mdns_in_flight) {
         ctx->mdns_in_flight = TRUE;
@@ -798,13 +819,38 @@ static void on_wireless_mdns_check_done(GObject *source, GAsyncResult *res, gpoi
     gboolean ran = adb_parse_async_result(source, res, &exit_status, &stdout_str, &stderr_str, &error);
 
     if (!ctx->closed && op->gen == ctx->mdns_gen && ctx->qr_state == QR_STATE_CHECKING_MDNS) {
-        gboolean ok = ran && WIFEXITED(exit_status) && WEXITSTATUS(exit_status) == 0 &&
-                      stdout_str && !strstr(stdout_str, "unavailable") && !strstr(stdout_str, "ERROR");
+        gboolean has_daemon = FALSE;
+        if (stdout_str) {
+            gchar *lower = g_ascii_strdown(stdout_str, -1);
+            has_daemon = (strstr(lower, "mdns daemon version") != NULL) &&
+                         (strstr(lower, "unavailable") == NULL) &&
+                         (strstr(lower, "error") == NULL);
+            g_free(lower);
+        }
+        gboolean ok = ran && WIFEXITED(exit_status) && WEXITSTATUS(exit_status) == 0 && has_daemon;
         if (!ok) {
             ctx->qr_state = QR_STATE_ERROR;
-            wireless_set_qr_status(ctx, "ADB mDNS is unavailable on this system. Use Pairing Code instead.");
+            const gchar *trimmed = stdout_str ? g_strstrip(stdout_str) : "";
+            if (*trimmed == '\0') {
+                wireless_set_qr_status(
+                    ctx,
+                    "ADB mDNS is not running (some distro adb builds omit it). "
+                    "Install Google platform-tools or use the Code tab instead."
+                );
+            } else {
+                wireless_set_qr_status(
+                    ctx,
+                    "ADB mDNS is unavailable on this system. "
+                    "Install Google platform-tools or use the Code tab instead."
+                );
+            }
         } else {
-            wireless_set_qr_status(ctx, "Waiting for scan on Wireless debugging > Pair device with QR code...");
+            gchar *msg = g_strdup_printf(
+                "Waiting for scan (%s) on Wireless debugging > Pair device with QR code...",
+                ctx->qr_service ? ctx->qr_service : "QR"
+            );
+            wireless_set_qr_status(ctx, msg);
+            g_free(msg);
             wireless_start_mdns_poll(ctx, QR_STATE_WAITING_PAIR);
         }
     }
