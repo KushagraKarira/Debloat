@@ -30,9 +30,20 @@ gboolean adb_parse_async_result(
 /* Sync runner used by headless CLI mode */
 AdbResult *adb_run_sync(const gchar *const *argv, GError **error);
 
+/* Wireless ADB mDNS discovered service entry */
+typedef struct {
+    gchar *instance;      /* e.g. "studio-a1b2c3d4" or "adb-R5CT1234-XyZ" */
+    gchar *service_type;  /* e.g. "_adb-tls-pairing._tcp" */
+    gchar *address;       /* e.g. "192.168.1.10:37123" */
+} AdbMdnsService;
+
+void adb_mdns_service_free(AdbMdnsService *svc);
+
 /* Pure parsing & OEM matching helpers (unit-tested) */
 GPtrArray *adb_parse_devices_output(const gchar *stdout_str);
 GHashTable *adb_parse_installed_packages_output(const gchar *stdout_str);
+GPtrArray *adb_parse_mdns_services_output(const gchar *stdout_str, const gchar *service_type);
+gchar *adb_extract_host(const gchar *host_port);
 const gchar *adb_match_manufacturer(const gchar *manufacturer, const gchar *brand);
 
 /* Output interpretation helpers */
@@ -40,9 +51,11 @@ gboolean adb_output_is_uninstall_ok(const gchar *stdout_str);
 gboolean adb_output_is_disable_ok(const gchar *stdout_str);
 gboolean adb_output_is_restore_ok(gint exit_status, const gchar *stdout_str, const gchar *stderr_str);
 
-/* Wireless ADB helpers (Android 11+ pairing and connect) */
+/* Wireless ADB helpers (Android 11+ pairing, mDNS discovery, and connect) */
 void adb_pair_async(const gchar *host_port, const gchar *code, GAsyncReadyCallback callback, gpointer user_data);
 void adb_connect_async(const gchar *host_port, GAsyncReadyCallback callback, gpointer user_data);
+void adb_mdns_check_async(GAsyncReadyCallback callback, gpointer user_data);
+void adb_mdns_services_async(GAsyncReadyCallback callback, gpointer user_data);
 AdbResult *adb_pair_sync(const gchar *host_port, const gchar *code, GError **error);
 AdbResult *adb_connect_sync(const gchar *host_port, GError **error);
 

@@ -29,6 +29,14 @@ void adb_device_info_free(AdbDeviceInfo *info) {
     g_free(info);
 }
 
+void adb_mdns_service_free(AdbMdnsService *svc) {
+    if (!svc) return;
+    g_free(svc->instance);
+    g_free(svc->service_type);
+    g_free(svc->address);
+    g_free(svc);
+}
+
 typedef struct {
     GTask *task;
     GSubprocess *proc;
@@ -176,6 +184,98 @@ GHashTable *adb_parse_installed_packages_output(const gchar *stdout_str) {
     return set;
 }
 
+gchar *adb_extract_host(const gchar *host_port) {
+    if (!host_port) return NULL;
+    gchar *s = g_strstrip(g_strdup(host_port));
+    if (*s == '\0') {
+        g_free(s);
+        return NULL;
+    }
+
+    if (s[0] == '[') {
+        const gchar *close = strchr(s, ']');
+        if (!close || close == s + 1) {
+            g_free(s);
+            return NULL;
+        }
+        gchar *host = g_strndup(s, (gsize)(close - s + 1));
+        g_free(s);
+        return host;
+    }
+
+    const gchar *first_colon = strchr(s, ':');
+    const gchar *last_colon = strrchr(s, ':');
+    if (first_colon && first_colon != last_colon) {
+        /* Bare IPv6 address (multiple colons, no brackets). Wrap in brackets. */
+        gchar *host = g_strdup_printf("[%s]", s);
+        g_free(s);
+        return host;
+    }
+    if (first_colon) {
+        if (first_colon == s) {
+            g_free(s);
+            return NULL;
+        }
+        gchar *host = g_strndup(s, (gsize)(first_colon - s));
+        g_free(s);
+        return host;
+    }
+
+    return s;
+}
+
+GPtrArray *adb_parse_mdns_services_output(const gchar *stdout_str, const gchar *service_type) {
+    GPtrArray *services = g_ptr_array_new_with_free_func((GDestroyNotify)adb_mdns_service_free);
+    if (!stdout_str || *stdout_str == '\0') return services;
+
+    gchar *want_type = NULL;
+    if (service_type && *service_type) {
+        want_type = g_strdup(service_type);
+        gsize wlen = strlen(want_type);
+        if (wlen > 0 && want_type[wlen - 1] == '.') want_type[wlen - 1] = '\0';
+    }
+
+    gchar **lines = g_strsplit(stdout_str, "\n", -1);
+    for (int i = 0; lines[i] != NULL; i++) {
+        gchar *line = g_strstrip(lines[i]);
+        if (*line == '\0') continue;
+        if (g_str_has_prefix(line, "List of discovered")) continue;
+        if (g_str_has_prefix(line, "* daemon")) continue;
+
+        /* Split into 3 whitespace-separated fields: instance, service_type, address. */
+        const gchar *p = line;
+        const gchar *tok_start[3];
+        gsize tok_len[3];
+        gint count = 0;
+        while (*p && count < 3) {
+            while (*p && g_ascii_isspace((guchar)*p)) p++;
+            if (!*p) break;
+            tok_start[count] = p;
+            while (*p && !g_ascii_isspace((guchar)*p)) p++;
+            tok_len[count] = (gsize)(p - tok_start[count]);
+            count++;
+        }
+        if (count < 3) continue;
+
+        gchar *type = g_strndup(tok_start[1], tok_len[1]);
+        gsize tlen = strlen(type);
+        if (tlen > 0 && type[tlen - 1] == '.') type[tlen - 1] = '\0';
+
+        if (!want_type || g_strcmp0(type, want_type) == 0) {
+            AdbMdnsService *svc = g_new0(AdbMdnsService, 1);
+            svc->instance = g_strndup(tok_start[0], tok_len[0]);
+            svc->service_type = type;
+            svc->address = g_strndup(tok_start[2], tok_len[2]);
+            g_ptr_array_add(services, svc);
+        } else {
+            g_free(type);
+        }
+    }
+    g_strfreev(lines);
+    g_free(want_type);
+    return services;
+}
+
 static const gchar *match_oem_token(const gchar *lower) {
     if (!lower || *lower == '\0') return NULL;
     if (strstr(lower, "samsung")) return "Samsung";
@@ -267,6 +367,16 @@ void adb_pair_async(const gchar *host_port, const gchar *code, GAsyncReadyCallba
 
 void adb_connect_async(const gchar *host_port, GAsyncReadyCallback callback, gpointer user_data) {
     const gchar *argv[] = {"adb", "connect", host_port, NULL};
+    adb_run_async(argv, callback, user_data);
+}
+
+void adb_mdns_check_async(GAsyncReadyCallback callback, gpointer user_data) {
+    const gchar *argv[] = {"adb", "mdns", "check", NULL};
+    adb_run_async(argv, callback, user_data);
+}
+
+void adb_mdns_services_async(GAsyncReadyCallback callback, gpointer user_data) {
+    const gchar *argv[] = {"adb", "mdns", "services", NULL};
     adb_run_async(argv, callback, user_data);
 }
 

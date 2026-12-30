@@ -19,12 +19,15 @@
 #include "adb.h"
 #include "experimental.h"
 #include "packages.h"
+#include "qr.h"
 #include "undo.h"
 
 #include <adwaita.h>
+#include <fcntl.h>
 #include <gtk/gtk.h>
 #include <string.h>
 #include <sys/wait.h>
+#include <unistd.h>
 
 typedef struct {
     PackageEntry *entry;   /* Owned metadata (resolved from packages.ini) */
@@ -316,16 +319,42 @@ static void show_about_dialog(GtkWindow *parent) {
 
 /* --- WIRELESS ADB DIALOG --- */
 
+typedef enum {
+    QR_STATE_IDLE = 0,
+    QR_STATE_CHECKING_MDNS,
+    QR_STATE_WAITING_PAIR,
+    QR_STATE_PAIRING,
+    QR_STATE_WAITING_CONNECT,
+    QR_STATE_CONNECTING,
+    QR_STATE_ERROR,
+} WirelessQrState;
+
 typedef struct {
     volatile gint refs;
     gboolean closed;
     AppState *state;
+    GtkWidget *pair_stack;
     GtkWidget *pair_addr;
     GtkWidget *pair_code;
     GtkWidget *connect_addr;
     GtkWidget *status_label;
     GtkWidget *pair_button;
     GtkWidget *connect_button;
+    GtkWidget *qr_area;
+    GtkWidget *qr_status_label;
+    GtkWidget *qr_regen_button;
+
+    /* QR pairing state */
+    QrCode qr;
+    gboolean qr_valid;
+    gchar *qr_service;
+    gchar *qr_password;
+    gchar *last_host;
+    WirelessQrState qr_state;
+    guint poll_timer_id;
+    guint mdns_gen;
+    guint connect_poll_ticks;
+    gboolean mdns_in_flight;
 } WirelessDialogCtx;
 
 static WirelessDialogCtx *wireless_ctx_ref(WirelessDialogCtx *ctx) {
@@ -335,72 +364,190 @@ static WirelessDialogCtx *wireless_ctx_ref(WirelessDialogCtx *ctx) {
 
 static void wireless_ctx_unref(WirelessDialogCtx *ctx) {
     if (g_atomic_int_dec_and_test(&ctx->refs)) {
+        g_free(ctx->qr_service);
+        g_free(ctx->qr_password);
+        g_free(ctx->last_host);
         g_free(ctx);
     }
 }
+
+static void wireless_stop_mdns_poll(WirelessDialogCtx *ctx) {
+    ctx->mdns_gen++;
+    if (ctx->poll_timer_id != 0) {
+        guint id = ctx->poll_timer_id;
+        ctx->poll_timer_id = 0;
+        g_source_remove(id);
+    }
+}
+
+static void wireless_set_qr_status(WirelessDialogCtx *ctx, const gchar *text) {
+    if (!ctx->closed && ctx->qr_status_label) {
+        gtk_label_set_text(GTK_LABEL(ctx->qr_status_label), text);
+    }
+}
+
+static void wireless_set_status(WirelessDialogCtx *ctx, const gchar *text) {
+    if (!ctx->closed && ctx->status_label) {
+        gtk_label_set_text(GTK_LABEL(ctx->status_label), text);
+    }
+}
+
+/* Prefills connect_addr with "<host>:" and moves focus to the port position,
+ * unless the user already typed a port for that exact same host. */
+static void wireless_prefill_connect_host(WirelessDialogCtx *ctx, const gchar *addr, gboolean grab_focus) {
+    gchar *host = adb_extract_host(addr);
+    if (!host) return;
+
+    g_free(ctx->last_host);
+    ctx->last_host = g_strdup(host);
+
+    if (!ctx->closed && ctx->connect_addr) {
+        gchar *cur = g_strstrip(g_strdup(gtk_editable_get_text(GTK_EDITABLE(ctx->connect_addr))));
+        gchar *cur_host = adb_extract_host(cur);
+        gsize cur_len = strlen(cur);
+        gsize host_len = strlen(host);
+        gboolean same_host_with_port =
+            (cur_host && g_strcmp0(cur_host, host) == 0 &&
+             cur_len > host_len + 1 && cur[host_len] == ':');
+
+        if (!same_host_with_port) {
+            gchar *prefill = g_strdup_printf("%s:", host);
+            gtk_editable_set_text(GTK_EDITABLE(ctx->connect_addr), prefill);
+            g_free(prefill);
+        }
+        if (grab_focus) {
+            gtk_widget_grab_focus(ctx->connect_addr);
+            gtk_editable_set_position(GTK_EDITABLE(ctx->connect_addr), -1);
+        }
+        g_free(cur_host);
+        g_free(cur);
+    }
+    g_free(host);
+}
+
+static void wireless_random_bytes(uint8_t *buf, size_t len) {
+    int fd = open("/dev/urandom", O_RDONLY);
+    if (fd >= 0) {
+        size_t got = 0;
+        while (got < len) {
+            ssize_t r = read(fd, buf + got, len - got);
+            if (r <= 0) break;
+            got += (size_t)r;
+        }
+        close(fd);
+        if (got == len) return;
+    }
+    for (size_t i = 0; i < len; i++) {
+        buf[i] = (uint8_t)(g_random_int() & 0xFF);
+    }
+}
+
+static void wireless_generate_qr(WirelessDialogCtx *ctx) {
+    static const char ALNUM[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
+    uint8_t svc_bytes[4];
+    wireless_random_bytes(svc_bytes, sizeof(svc_bytes));
+
+    g_free(ctx->qr_service);
+    ctx->qr_service = g_strdup_printf(
+        "studio-%02x%02x%02x%02x",
+        svc_bytes[0], svc_bytes[1], svc_bytes[2], svc_bytes[3]
+    );
+
+    char pass[13];
+    size_t pos = 0;
+    while (pos < 12) {
+        uint8_t b = 0;
+        wireless_random_bytes(&b, 1);
+        /* Rejection-sample to avoid modulo bias (62 * 4 = 248). */
+        if (b < 248) pass[pos++] = ALNUM[b % 62];
+    }
+    pass[12] = '\0';
+
+    g_free(ctx->qr_password);
+    ctx->qr_password = g_strdup(pass);
+
+    gchar *payload = g_strdup_printf("WIFI:T:ADB;S:%s;P:%s;;", ctx->qr_service, ctx->qr_password);
+    ctx->qr_valid = qr_encode((const uint8_t *)payload, strlen(payload), &ctx->qr);
+    g_free(payload);
+
+    if (!ctx->closed && ctx->qr_area) {
+        gtk_widget_queue_draw(ctx->qr_area);
+    }
+}
+
+static void draw_qr_code(GtkDrawingArea *area, cairo_t *cr, int width, int height, gpointer user_data) {
+    (void)area;
+    WirelessDialogCtx *ctx = (WirelessDialogCtx *)user_data;
+
+    /* Always paint a solid white background so cameras scan reliably in dark themes. */
+    cairo_set_source_rgb(cr, 1.0, 1.0, 1.0);
+    cairo_paint(cr);
+
+    if (!ctx || !ctx->qr_valid || ctx->qr.size <= 0) return;
+
+    const int quiet = 4;
+    const int total = ctx->qr.size + quiet * 2;
+    const int min_dim = (width < height) ? width : height;
+    const int mod_px = (min_dim / total) > 0 ? (min_dim / total) : 1;
+    const int draw_size = total * mod_px;
+    const int ox = (width - draw_size) / 2;
+    const int oy = (height - draw_size) / 2;
+
+    cairo_set_source_rgb(cr, 0.0, 0.0, 0.0);
+    for (int y = 0; y < ctx->qr.size; y++) {
+        for (int x = 0; x < ctx->qr.size; x++) {
+            if (qr_get_module(&ctx->qr, x, y)) {
+                cairo_rectangle(
+                    cr,
+                    ox + (x + quiet) * mod_px,
+                    oy + (y + quiet) * mod_px,
+                    mod_px,
+                    mod_px
+                );
+            }
+        }
+    }
+    cairo_fill(cr);
+}
+
+static gboolean on_wireless_mdns_poll_tick(gpointer user_data);
+static void wireless_start_mdns_poll(WirelessDialogCtx *ctx, WirelessQrState state);
 
 static void on_wireless_dialog_closed(AdwDialog *dialog, gpointer user_data) {
     (void)dialog;
     WirelessDialogCtx *ctx = (WirelessDialogCtx *)user_data;
     ctx->closed = TRUE;
+    wireless_stop_mdns_poll(ctx);
+    ctx->pair_stack = NULL;
     ctx->pair_addr = NULL;
     ctx->pair_code = NULL;
     ctx->connect_addr = NULL;
     ctx->status_label = NULL;
     ctx->pair_button = NULL;
     ctx->connect_button = NULL;
+    ctx->qr_area = NULL;
+    ctx->qr_status_label = NULL;
+    ctx->qr_regen_button = NULL;
     wireless_ctx_unref(ctx);
 }
 
-static void on_wireless_pair_done(GObject *source, GAsyncResult *res, gpointer user_data) {
-    WirelessDialogCtx *ctx = (WirelessDialogCtx *)user_data;
-    gchar *stdout_str = NULL;
-    gchar *stderr_str = NULL;
-    gint exit_status = 0;
-    GError *error = NULL;
+typedef struct {
+    WirelessDialogCtx *ctx;
+    gchar *addr;
+    guint gen;
+    gboolean from_qr;
+} WirelessOpCtx;
 
-    gboolean ran = adb_parse_async_result(source, res, &exit_status, &stdout_str, &stderr_str, &error);
-    if (!ctx->closed && ctx->status_label) {
-        if (ran && WIFEXITED(exit_status) && WEXITSTATUS(exit_status) == 0) {
-            gchar *msg = g_strdup_printf("Paired: %s", g_strstrip(stdout_str ? stdout_str : "Success"));
-            gtk_label_set_text(GTK_LABEL(ctx->status_label), msg);
-            g_free(msg);
-        } else {
-            const gchar *err = error ? error->message :
-                               ((stderr_str && *g_strstrip(stderr_str)) ? stderr_str :
-                                (stdout_str && *g_strstrip(stdout_str) ? stdout_str : "pairing failed"));
-            gchar *msg = g_strdup_printf("Pair failed: %s", err);
-            gtk_label_set_text(GTK_LABEL(ctx->status_label), msg);
-            g_free(msg);
-        }
-    }
-    if (!ctx->closed && ctx->pair_button) {
-        gtk_widget_set_sensitive(ctx->pair_button, TRUE);
-    }
-
-    if (error) g_error_free(error);
-    g_free(stdout_str);
-    g_free(stderr_str);
-    wireless_ctx_unref(ctx);
-}
-
-static void on_wireless_pair_clicked(GtkButton *button, gpointer user_data) {
-    (void)button;
-    WirelessDialogCtx *ctx = (WirelessDialogCtx *)user_data;
-    if (ctx->closed) return;
-    const gchar *addr = gtk_editable_get_text(GTK_EDITABLE(ctx->pair_addr));
-    const gchar *code = gtk_editable_get_text(GTK_EDITABLE(ctx->pair_code));
-    if (!addr || *addr == '\0' || !code || *code == '\0') {
-        gtk_label_set_text(GTK_LABEL(ctx->status_label), "Enter both pairing IP:Port and 6-digit code.");
-        return;
-    }
-    gtk_widget_set_sensitive(ctx->pair_button, FALSE);
-    gtk_label_set_text(GTK_LABEL(ctx->status_label), "Pairing...");
-    adb_pair_async(addr, code, on_wireless_pair_done, wireless_ctx_ref(ctx));
+static void wireless_op_ctx_free(WirelessOpCtx *op) {
+    if (!op) return;
+    g_free(op->addr);
+    wireless_ctx_unref(op->ctx);
+    g_free(op);
 }
 
 static void on_wireless_connect_done(GObject *source, GAsyncResult *res, gpointer user_data) {
-    WirelessDialogCtx *ctx = (WirelessDialogCtx *)user_data;
+    WirelessOpCtx *op = (WirelessOpCtx *)user_data;
+    WirelessDialogCtx *ctx = op->ctx;
     gchar *stdout_str = NULL;
     gchar *stderr_str = NULL;
     gint exit_status = 0;
@@ -410,18 +557,24 @@ static void on_wireless_connect_done(GObject *source, GAsyncResult *res, gpointe
     if (ran && WIFEXITED(exit_status) && WEXITSTATUS(exit_status) == 0 &&
         (!stdout_str || strstr(stdout_str, "failed") == NULL)) {
         gchar *msg = g_strdup_printf("%s", g_strstrip(stdout_str ? stdout_str : "Connected"));
-        if (!ctx->closed && ctx->status_label) {
-            gtk_label_set_text(GTK_LABEL(ctx->status_label), msg);
+        wireless_set_status(ctx, msg);
+        if (op->from_qr) {
+            ctx->qr_state = QR_STATE_IDLE;
+            wireless_set_qr_status(ctx, "Paired and connected! You can close this dialog.");
         }
         show_toast(ctx->state, msg);
         g_free(msg);
         populate_adb_devices_async(ctx->state);
-    } else if (!ctx->closed && ctx->status_label) {
+    } else {
         const gchar *err = error ? error->message :
                            ((stderr_str && *g_strstrip(stderr_str)) ? stderr_str :
                             (stdout_str && *g_strstrip(stdout_str) ? stdout_str : "connect failed"));
         gchar *msg = g_strdup_printf("Connect failed: %s", err);
-        gtk_label_set_text(GTK_LABEL(ctx->status_label), msg);
+        wireless_set_status(ctx, msg);
+        if (op->from_qr) {
+            ctx->qr_state = QR_STATE_ERROR;
+            wireless_set_qr_status(ctx, "Paired, but auto-connect failed. Verify the port below and press Connect.");
+        }
         g_free(msg);
     }
     if (!ctx->closed && ctx->connect_button) {
@@ -431,27 +584,356 @@ static void on_wireless_connect_done(GObject *source, GAsyncResult *res, gpointe
     if (error) g_error_free(error);
     g_free(stdout_str);
     g_free(stderr_str);
-    wireless_ctx_unref(ctx);
+    wireless_op_ctx_free(op);
+}
+
+static void on_wireless_pair_done(GObject *source, GAsyncResult *res, gpointer user_data) {
+    WirelessOpCtx *op = (WirelessOpCtx *)user_data;
+    WirelessDialogCtx *ctx = op->ctx;
+    gchar *stdout_str = NULL;
+    gchar *stderr_str = NULL;
+    gint exit_status = 0;
+    GError *error = NULL;
+
+    gboolean ran = adb_parse_async_result(source, res, &exit_status, &stdout_str, &stderr_str, &error);
+    if (ran && WIFEXITED(exit_status) && WEXITSTATUS(exit_status) == 0) {
+        gchar *msg = g_strdup_printf("Paired: %s", g_strstrip(stdout_str ? stdout_str : "Success"));
+        if (!ctx->closed) {
+            wireless_prefill_connect_host(ctx, op->addr, !op->from_qr);
+            if (op->from_qr) {
+                wireless_set_status(ctx, msg);
+                wireless_set_qr_status(ctx, "Paired! Looking for wireless connect port...");
+                ctx->connect_poll_ticks = 0;
+                wireless_start_mdns_poll(ctx, QR_STATE_WAITING_CONNECT);
+            } else {
+                gchar *hint = g_strdup_printf("%s — enter the connect port below and press Enter.", msg);
+                wireless_set_status(ctx, hint);
+                g_free(hint);
+            }
+        }
+        g_free(msg);
+    } else {
+        const gchar *err = error ? error->message :
+                           ((stderr_str && *g_strstrip(stderr_str)) ? stderr_str :
+                            (stdout_str && *g_strstrip(stdout_str) ? stdout_str : "pairing failed"));
+        gchar *msg = g_strdup_printf("Pair failed: %s", err);
+        wireless_set_status(ctx, msg);
+        if (op->from_qr) {
+            ctx->qr_state = QR_STATE_ERROR;
+            wireless_set_qr_status(ctx, "QR pairing failed. Tap New QR to try again.");
+        }
+        g_free(msg);
+    }
+    if (!ctx->closed && ctx->pair_button && !op->from_qr) {
+        gtk_widget_set_sensitive(ctx->pair_button, TRUE);
+    }
+
+    if (error) g_error_free(error);
+    g_free(stdout_str);
+    g_free(stderr_str);
+    wireless_op_ctx_free(op);
+}
+
+static gboolean mdns_instance_matches(const gchar *instance, const gchar *expected) {
+    if (!instance || !expected || *expected == '\0') return FALSE;
+    if (g_strcmp0(instance, expected) == 0) return TRUE;
+    gsize elen = strlen(expected);
+    return (g_str_has_prefix(instance, expected) && instance[elen] == '.');
+}
+
+static void on_wireless_mdns_services_done(GObject *source, GAsyncResult *res, gpointer user_data) {
+    WirelessOpCtx *op = (WirelessOpCtx *)user_data;
+    WirelessDialogCtx *ctx = op->ctx;
+    ctx->mdns_in_flight = FALSE;
+
+    gchar *stdout_str = NULL;
+    gchar *stderr_str = NULL;
+    gint exit_status = 0;
+    GError *error = NULL;
+    gboolean ran = adb_parse_async_result(source, res, &exit_status, &stdout_str, &stderr_str, &error);
+
+    if (!ctx->closed && op->gen == ctx->mdns_gen && ran &&
+        WIFEXITED(exit_status) && WEXITSTATUS(exit_status) == 0 && stdout_str) {
+        if (ctx->qr_state == QR_STATE_WAITING_PAIR && ctx->qr_service && ctx->qr_password) {
+            GPtrArray *svcs = adb_parse_mdns_services_output(stdout_str, "_adb-tls-pairing._tcp");
+            gchar *best_addr = NULL;
+            for (guint i = 0; i < svcs->len; i++) {
+                AdbMdnsService *s = g_ptr_array_index(svcs, i);
+                if (!mdns_instance_matches(s->instance, ctx->qr_service)) continue;
+                /* Prefer IPv4 (non-bracketed) over IPv6 link-local when both are advertised. */
+                if (!best_addr || (best_addr[0] == '[' && s->address[0] != '[')) {
+                    g_free(best_addr);
+                    best_addr = g_strdup(s->address);
+                }
+            }
+            g_ptr_array_free(svcs, TRUE);
+
+            if (best_addr) {
+                wireless_stop_mdns_poll(ctx);
+                ctx->qr_state = QR_STATE_PAIRING;
+                gchar *msg = g_strdup_printf("Found %s — pairing...", best_addr);
+                wireless_set_qr_status(ctx, msg);
+                wireless_set_status(ctx, msg);
+                g_free(msg);
+
+                WirelessOpCtx *pair_op = g_new0(WirelessOpCtx, 1);
+                pair_op->ctx = wireless_ctx_ref(ctx);
+                pair_op->addr = best_addr;
+                pair_op->from_qr = TRUE;
+                adb_pair_async(pair_op->addr, ctx->qr_password, on_wireless_pair_done, pair_op);
+            }
+        } else if (ctx->qr_state == QR_STATE_WAITING_CONNECT && ctx->last_host) {
+            GPtrArray *svcs = adb_parse_mdns_services_output(stdout_str, "_adb-tls-connect._tcp");
+            gchar *best_addr = NULL;
+            for (guint i = 0; i < svcs->len; i++) {
+                AdbMdnsService *s = g_ptr_array_index(svcs, i);
+                gchar *h = adb_extract_host(s->address);
+                if (h && g_strcmp0(h, ctx->last_host) == 0) {
+                    if (!best_addr || (best_addr[0] == '[' && s->address[0] != '[')) {
+                        g_free(best_addr);
+                        best_addr = g_strdup(s->address);
+                    }
+                }
+                g_free(h);
+            }
+            g_ptr_array_free(svcs, TRUE);
+
+            if (best_addr) {
+                wireless_stop_mdns_poll(ctx);
+                ctx->qr_state = QR_STATE_CONNECTING;
+                if (ctx->connect_addr) {
+                    gtk_editable_set_text(GTK_EDITABLE(ctx->connect_addr), best_addr);
+                }
+                if (ctx->connect_button) {
+                    gtk_widget_set_sensitive(ctx->connect_button, FALSE);
+                }
+                gchar *msg = g_strdup_printf("Connecting to %s...", best_addr);
+                wireless_set_qr_status(ctx, msg);
+                wireless_set_status(ctx, msg);
+                g_free(msg);
+
+                WirelessOpCtx *conn_op = g_new0(WirelessOpCtx, 1);
+                conn_op->ctx = wireless_ctx_ref(ctx);
+                conn_op->addr = best_addr;
+                conn_op->from_qr = TRUE;
+                adb_connect_async(conn_op->addr, on_wireless_connect_done, conn_op);
+            }
+        }
+    }
+
+    if (error) g_error_free(error);
+    g_free(stdout_str);
+    g_free(stderr_str);
+    wireless_op_ctx_free(op);
+}
+
+static gboolean on_wireless_mdns_poll_tick(gpointer user_data) {
+    WirelessDialogCtx *ctx = (WirelessDialogCtx *)user_data;
+    if (ctx->closed) {
+        ctx->poll_timer_id = 0;
+        return G_SOURCE_REMOVE;
+    }
+    if (ctx->qr_state != QR_STATE_WAITING_PAIR && ctx->qr_state != QR_STATE_WAITING_CONNECT) {
+        ctx->poll_timer_id = 0;
+        return G_SOURCE_REMOVE;
+    }
+
+    if (ctx->qr_state == QR_STATE_WAITING_CONNECT) {
+        ctx->connect_poll_ticks++;
+        if (ctx->connect_poll_ticks > 10) {
+            /* ~15s timeout: leave "<host>:" prefilled so user only types the port. */
+            ctx->poll_timer_id = 0;
+            ctx->qr_state = QR_STATE_IDLE;
+            gchar *msg = g_strdup_printf(
+                "Paired! Type the connect port after %s: below and press Enter.",
+                ctx->last_host ? ctx->last_host : "<ip>"
+            );
+            wireless_set_qr_status(ctx, msg);
+            wireless_set_status(ctx, msg);
+            g_free(msg);
+            if (ctx->connect_addr) {
+                gtk_widget_grab_focus(ctx->connect_addr);
+                gtk_editable_set_position(GTK_EDITABLE(ctx->connect_addr), -1);
+            }
+            return G_SOURCE_REMOVE;
+        }
+    }
+
+    if (!ctx->mdns_in_flight) {
+        ctx->mdns_in_flight = TRUE;
+        WirelessOpCtx *op = g_new0(WirelessOpCtx, 1);
+        op->ctx = wireless_ctx_ref(ctx);
+        op->gen = ctx->mdns_gen;
+        adb_mdns_services_async(on_wireless_mdns_services_done, op);
+    }
+    return G_SOURCE_CONTINUE;
+}
+
+static void wireless_start_mdns_poll(WirelessDialogCtx *ctx, WirelessQrState state) {
+    wireless_stop_mdns_poll(ctx);
+    ctx->qr_state = state;
+    /* Trigger an immediate check before starting the periodic timer. */
+    if (!ctx->mdns_in_flight) {
+        ctx->mdns_in_flight = TRUE;
+        WirelessOpCtx *op = g_new0(WirelessOpCtx, 1);
+        op->ctx = wireless_ctx_ref(ctx);
+        op->gen = ctx->mdns_gen;
+        adb_mdns_services_async(on_wireless_mdns_services_done, op);
+    }
+    ctx->poll_timer_id = g_timeout_add_full(
+        G_PRIORITY_DEFAULT, 1500,
+        on_wireless_mdns_poll_tick,
+        wireless_ctx_ref(ctx),
+        (GDestroyNotify)wireless_ctx_unref
+    );
+}
+
+static void on_wireless_mdns_check_done(GObject *source, GAsyncResult *res, gpointer user_data) {
+    WirelessOpCtx *op = (WirelessOpCtx *)user_data;
+    WirelessDialogCtx *ctx = op->ctx;
+    gchar *stdout_str = NULL;
+    gchar *stderr_str = NULL;
+    gint exit_status = 0;
+    GError *error = NULL;
+    gboolean ran = adb_parse_async_result(source, res, &exit_status, &stdout_str, &stderr_str, &error);
+
+    if (!ctx->closed && op->gen == ctx->mdns_gen && ctx->qr_state == QR_STATE_CHECKING_MDNS) {
+        gboolean ok = ran && WIFEXITED(exit_status) && WEXITSTATUS(exit_status) == 0 &&
+                      stdout_str && !strstr(stdout_str, "unavailable") && !strstr(stdout_str, "ERROR");
+        if (!ok) {
+            ctx->qr_state = QR_STATE_ERROR;
+            wireless_set_qr_status(ctx, "ADB mDNS is unavailable on this system. Use Pairing Code instead.");
+        } else {
+            wireless_set_qr_status(ctx, "Waiting for scan on Wireless debugging > Pair device with QR code...");
+            wireless_start_mdns_poll(ctx, QR_STATE_WAITING_PAIR);
+        }
+    }
+
+    if (error) g_error_free(error);
+    g_free(stdout_str);
+    g_free(stderr_str);
+    wireless_op_ctx_free(op);
+}
+
+static void wireless_begin_qr_pairing(WirelessDialogCtx *ctx, gboolean regenerate) {
+    if (ctx->closed) return;
+    wireless_stop_mdns_poll(ctx);
+    if (regenerate || !ctx->qr_valid) {
+        wireless_generate_qr(ctx);
+    }
+    if (!ctx->qr_valid) {
+        ctx->qr_state = QR_STATE_ERROR;
+        wireless_set_qr_status(ctx, "Failed to generate QR code. Use Pairing Code instead.");
+        return;
+    }
+    ctx->qr_state = QR_STATE_CHECKING_MDNS;
+    wireless_set_qr_status(ctx, "Checking ADB mDNS discovery...");
+
+    WirelessOpCtx *op = g_new0(WirelessOpCtx, 1);
+    op->ctx = wireless_ctx_ref(ctx);
+    op->gen = ctx->mdns_gen;
+    adb_mdns_check_async(on_wireless_mdns_check_done, op);
+}
+
+static void on_wireless_qr_regen_clicked(GtkButton *button, gpointer user_data) {
+    (void)button;
+    WirelessDialogCtx *ctx = (WirelessDialogCtx *)user_data;
+    wireless_begin_qr_pairing(ctx, TRUE);
+}
+
+static void on_wireless_stack_page_changed(GObject *obj, GParamSpec *pspec, gpointer user_data) {
+    (void)pspec;
+    WirelessDialogCtx *ctx = (WirelessDialogCtx *)user_data;
+    if (ctx->closed) return;
+    const gchar *page = gtk_stack_get_visible_child_name(GTK_STACK(obj));
+    if (g_strcmp0(page, "qr") == 0) {
+        if (ctx->qr_state == QR_STATE_IDLE || ctx->qr_state == QR_STATE_ERROR) {
+            wireless_begin_qr_pairing(ctx, FALSE);
+        }
+    } else {
+        if (ctx->qr_state == QR_STATE_CHECKING_MDNS ||
+            ctx->qr_state == QR_STATE_WAITING_PAIR ||
+            ctx->qr_state == QR_STATE_WAITING_CONNECT) {
+            wireless_stop_mdns_poll(ctx);
+            ctx->qr_state = QR_STATE_IDLE;
+        }
+    }
+}
+
+static void wireless_trigger_pair(WirelessDialogCtx *ctx) {
+    if (ctx->closed) return;
+    gchar *addr = g_strstrip(g_strdup(gtk_editable_get_text(GTK_EDITABLE(ctx->pair_addr))));
+    gchar *code = g_strstrip(g_strdup(gtk_editable_get_text(GTK_EDITABLE(ctx->pair_code))));
+    if (*addr == '\0' || *code == '\0') {
+        wireless_set_status(ctx, "Enter both pairing IP:Port and 6-digit code.");
+        g_free(addr);
+        g_free(code);
+        return;
+    }
+    gtk_widget_set_sensitive(ctx->pair_button, FALSE);
+    wireless_set_status(ctx, "Pairing...");
+
+    WirelessOpCtx *op = g_new0(WirelessOpCtx, 1);
+    op->ctx = wireless_ctx_ref(ctx);
+    op->addr = addr;
+    op->from_qr = FALSE;
+    adb_pair_async(op->addr, code, on_wireless_pair_done, op);
+    g_free(code);
+}
+
+static void on_wireless_pair_clicked(GtkButton *button, gpointer user_data) {
+    (void)button;
+    wireless_trigger_pair((WirelessDialogCtx *)user_data);
+}
+
+static void on_wireless_pair_entry_activated(AdwEntryRow *entry, gpointer user_data) {
+    (void)entry;
+    wireless_trigger_pair((WirelessDialogCtx *)user_data);
+}
+
+static void wireless_trigger_connect(WirelessDialogCtx *ctx) {
+    if (ctx->closed) return;
+    gchar *addr = g_strstrip(g_strdup(gtk_editable_get_text(GTK_EDITABLE(ctx->connect_addr))));
+    if (*addr == '\0') {
+        wireless_set_status(ctx, "Enter the device IP:Port shown under Wireless debugging.");
+        g_free(addr);
+        return;
+    }
+    gsize len = strlen(addr);
+    if (addr[len - 1] == ':') {
+        gchar *msg = g_strdup_printf("Enter the connect port after %s", addr);
+        wireless_set_status(ctx, msg);
+        g_free(msg);
+        gtk_widget_grab_focus(ctx->connect_addr);
+        gtk_editable_set_position(GTK_EDITABLE(ctx->connect_addr), -1);
+        g_free(addr);
+        return;
+    }
+
+    gtk_widget_set_sensitive(ctx->connect_button, FALSE);
+    wireless_set_status(ctx, "Connecting...");
+
+    WirelessOpCtx *op = g_new0(WirelessOpCtx, 1);
+    op->ctx = wireless_ctx_ref(ctx);
+    op->addr = addr;
+    op->from_qr = FALSE;
+    adb_connect_async(op->addr, on_wireless_connect_done, op);
 }
 
 static void on_wireless_connect_clicked(GtkButton *button, gpointer user_data) {
     (void)button;
-    WirelessDialogCtx *ctx = (WirelessDialogCtx *)user_data;
-    if (ctx->closed) return;
-    const gchar *addr = gtk_editable_get_text(GTK_EDITABLE(ctx->connect_addr));
-    if (!addr || *addr == '\0') {
-        gtk_label_set_text(GTK_LABEL(ctx->status_label), "Enter the device IP:Port shown under Wireless debugging.");
-        return;
-    }
-    gtk_widget_set_sensitive(ctx->connect_button, FALSE);
-    gtk_label_set_text(GTK_LABEL(ctx->status_label), "Connecting...");
-    adb_connect_async(addr, on_wireless_connect_done, wireless_ctx_ref(ctx));
+    wireless_trigger_connect((WirelessDialogCtx *)user_data);
+}
+
+static void on_wireless_connect_entry_activated(AdwEntryRow *entry, gpointer user_data) {
+    (void)entry;
+    wireless_trigger_connect((WirelessDialogCtx *)user_data);
 }
 
 static void show_wireless_adb_dialog(AppState *state) {
     AdwDialog *dialog = adw_dialog_new();
     adw_dialog_set_title(dialog, "Wireless ADB");
-    adw_dialog_set_content_width(dialog, 440);
+    adw_dialog_set_content_width(dialog, 460);
 
     GtkWidget *toolbar = adw_toolbar_view_new();
     GtkWidget *hb = adw_header_bar_new();
@@ -468,30 +950,85 @@ static void show_wireless_adb_dialog(AppState *state) {
     ctx->state = state;
     g_signal_connect(dialog, "closed", G_CALLBACK(on_wireless_dialog_closed), ctx);
 
+    /* 1. Pair Device (Code or QR) */
     GtkWidget *pair_group = adw_preferences_group_new();
     adw_preferences_group_set_title(ADW_PREFERENCES_GROUP(pair_group), "1. Pair Device (First Time, Android 11+)");
     adw_preferences_group_set_description(
         ADW_PREFERENCES_GROUP(pair_group),
-        "Open Developer options > Wireless debugging > Pair device with pairing code."
+        "Open Developer options > Wireless debugging to pair with a code or QR."
     );
+
+    ctx->pair_stack = gtk_stack_new();
+    gtk_stack_set_vhomogeneous(GTK_STACK(ctx->pair_stack), FALSE);
+    gtk_stack_set_transition_type(GTK_STACK(ctx->pair_stack), GTK_STACK_TRANSITION_TYPE_CROSSFADE);
+
+    GtkWidget *switcher = gtk_stack_switcher_new();
+    gtk_stack_switcher_set_stack(GTK_STACK_SWITCHER(switcher), GTK_STACK(ctx->pair_stack));
+    gtk_widget_set_valign(switcher, GTK_ALIGN_CENTER);
+    adw_preferences_group_set_header_suffix(ADW_PREFERENCES_GROUP(pair_group), switcher);
+
+    /* Code pairing page */
+    GtkWidget *code_list = gtk_list_box_new();
+    gtk_list_box_set_selection_mode(GTK_LIST_BOX(code_list), GTK_SELECTION_NONE);
+    gtk_widget_add_css_class(code_list, "boxed-list");
+
     ctx->pair_addr = adw_entry_row_new();
     adw_preferences_row_set_title(ADW_PREFERENCES_ROW(ctx->pair_addr), "Pairing IP:Port (e.g. 192.168.1.10:37123)");
-    adw_preferences_group_add(ADW_PREFERENCES_GROUP(pair_group), ctx->pair_addr);
+    gtk_list_box_append(GTK_LIST_BOX(code_list), ctx->pair_addr);
 
     ctx->pair_code = adw_entry_row_new();
     adw_preferences_row_set_title(ADW_PREFERENCES_ROW(ctx->pair_code), "6-Digit Pairing Code");
     ctx->pair_button = gtk_button_new_with_label("Pair");
     gtk_widget_set_valign(ctx->pair_button, GTK_ALIGN_CENTER);
     g_signal_connect(ctx->pair_button, "clicked", G_CALLBACK(on_wireless_pair_clicked), ctx);
+    g_signal_connect(ctx->pair_code, "entry-activated", G_CALLBACK(on_wireless_pair_entry_activated), ctx);
     adw_entry_row_add_suffix(ADW_ENTRY_ROW(ctx->pair_code), ctx->pair_button);
-    adw_preferences_group_add(ADW_PREFERENCES_GROUP(pair_group), ctx->pair_code);
+    gtk_list_box_append(GTK_LIST_BOX(code_list), ctx->pair_code);
+    gtk_stack_add_titled(GTK_STACK(ctx->pair_stack), code_list, "code", "Code");
+
+    /* QR pairing page */
+    GtkWidget *qr_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 10);
+    gtk_widget_set_halign(qr_box, GTK_ALIGN_CENTER);
+    gtk_widget_set_margin_top(qr_box, 4);
+    gtk_widget_set_margin_bottom(qr_box, 4);
+
+    GtkWidget *qr_frame = gtk_frame_new(NULL);
+    gtk_widget_set_halign(qr_frame, GTK_ALIGN_CENTER);
+    ctx->qr_area = gtk_drawing_area_new();
+    gtk_widget_set_size_request(ctx->qr_area, 220, 220);
+    gtk_drawing_area_set_draw_func(
+        GTK_DRAWING_AREA(ctx->qr_area),
+        draw_qr_code,
+        wireless_ctx_ref(ctx),
+        (GDestroyNotify)wireless_ctx_unref
+    );
+    gtk_frame_set_child(GTK_FRAME(qr_frame), ctx->qr_area);
+    gtk_box_append(GTK_BOX(qr_box), qr_frame);
+
+    ctx->qr_status_label = gtk_label_new("Checking ADB mDNS discovery...");
+    gtk_label_set_wrap(GTK_LABEL(ctx->qr_status_label), TRUE);
+    gtk_label_set_justify(GTK_LABEL(ctx->qr_status_label), GTK_JUSTIFY_CENTER);
+    gtk_widget_add_css_class(ctx->qr_status_label, "caption");
+    gtk_widget_add_css_class(ctx->qr_status_label, "dim-label");
+    gtk_box_append(GTK_BOX(qr_box), ctx->qr_status_label);
+
+    ctx->qr_regen_button = gtk_button_new_with_label("New QR");
+    gtk_widget_set_halign(ctx->qr_regen_button, GTK_ALIGN_CENTER);
+    g_signal_connect(ctx->qr_regen_button, "clicked", G_CALLBACK(on_wireless_qr_regen_clicked), ctx);
+    gtk_box_append(GTK_BOX(qr_box), ctx->qr_regen_button);
+
+    gtk_stack_add_titled(GTK_STACK(ctx->pair_stack), qr_box, "qr", "QR Code");
+    g_signal_connect(ctx->pair_stack, "notify::visible-child-name", G_CALLBACK(on_wireless_stack_page_changed), ctx);
+
+    adw_preferences_group_add(ADW_PREFERENCES_GROUP(pair_group), ctx->pair_stack);
     gtk_box_append(GTK_BOX(box), pair_group);
 
+    /* 2. Connect Device */
     GtkWidget *conn_group = adw_preferences_group_new();
     adw_preferences_group_set_title(ADW_PREFERENCES_GROUP(conn_group), "2. Connect Device");
     adw_preferences_group_set_description(
         ADW_PREFERENCES_GROUP(conn_group),
-        "Use the main IP address & port listed on the Wireless debugging screen."
+        "After pairing, the IP is reused here — just enter the connect port."
     );
     ctx->connect_addr = adw_entry_row_new();
     adw_preferences_row_set_title(ADW_PREFERENCES_ROW(ctx->connect_addr), "Device IP:Port (e.g. 192.168.1.10:41235)");
@@ -499,18 +1036,24 @@ static void show_wireless_adb_dialog(AppState *state) {
     gtk_widget_set_valign(ctx->connect_button, GTK_ALIGN_CENTER);
     gtk_widget_add_css_class(ctx->connect_button, "suggested-action");
     g_signal_connect(ctx->connect_button, "clicked", G_CALLBACK(on_wireless_connect_clicked), ctx);
+    g_signal_connect(ctx->connect_addr, "entry-activated", G_CALLBACK(on_wireless_connect_entry_activated), ctx);
     adw_entry_row_add_suffix(ADW_ENTRY_ROW(ctx->connect_addr), ctx->connect_button);
     adw_preferences_group_add(ADW_PREFERENCES_GROUP(conn_group), ctx->connect_addr);
     gtk_box_append(GTK_BOX(box), conn_group);
 
-    ctx->status_label = gtk_label_new("Enter details above to connect over Wi-Fi.");
+    ctx->status_label = gtk_label_new("Enter details above or switch to QR Code to pair over Wi-Fi.");
     gtk_label_set_wrap(GTK_LABEL(ctx->status_label), TRUE);
     gtk_label_set_xalign(GTK_LABEL(ctx->status_label), 0.0);
     gtk_widget_add_css_class(ctx->status_label, "caption");
     gtk_widget_add_css_class(ctx->status_label, "dim-label");
     gtk_box_append(GTK_BOX(box), ctx->status_label);
 
-    adw_toolbar_view_set_content(ADW_TOOLBAR_VIEW(toolbar), box);
+    GtkWidget *scrolled = gtk_scrolled_window_new();
+    gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(scrolled), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
+    gtk_scrolled_window_set_propagate_natural_height(GTK_SCROLLED_WINDOW(scrolled), TRUE);
+    gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(scrolled), box);
+
+    adw_toolbar_view_set_content(ADW_TOOLBAR_VIEW(toolbar), scrolled);
     adw_dialog_set_child(dialog, toolbar);
     adw_dialog_present(dialog, GTK_WIDGET(state->window));
 }
