@@ -2106,7 +2106,14 @@ static void update_device_list(AppState *state) {
     GPtrArray *cats = packages_get_categories(state->packages_key_file);
     for (guint i = 0; i < cats->len; i++) {
         const gchar *cat_id = (const gchar *)g_ptr_array_index(cats, i);
-        GtkWidget *w = create_sidebar_row(state, cat_id, cat_id, "phone-symbolic");
+        gboolean is_tablet_cat = (g_strcmp0(cat_id, "Amazon") == 0 ||
+                                  g_strcmp0(cat_id, "Bigme") == 0 ||
+                                  g_strcmp0(cat_id, "Lenovo") == 0 ||
+                                  g_strcmp0(cat_id, "Onyx") == 0);
+        const gchar *icon = (g_strcmp0(cat_id, "AndroidTV") == 0)
+            ? "tv-symbolic"
+            : (is_tablet_cat ? "tablet-symbolic" : "phone-symbolic");
+        GtkWidget *w = create_sidebar_row(state, cat_id, cat_id, icon);
         if (g_strcmp0(cat_id, state->selected_manufacturer_id) == 0) {
             initial_row = w;
         }
@@ -2425,6 +2432,7 @@ static void activate(GtkApplication *app, AppState *state) {
         { "Cloud", "cloud" },
         { "Gaming", "gaming" },
         { "Social", "social" },
+        { "Tablet", "tablet" },
         { "Legacy", "legacy" },
     };
     GtkWidget *chips_box = adw_wrap_box_new();

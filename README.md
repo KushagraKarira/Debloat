@@ -16,8 +16,8 @@ Android Debloater is a native Linux desktop **and headless terminal (CLI)** app 
 ## Features
 
 - **Modern GNOME HIG / Libadwaita UI:** Adaptive `AdwNavigationSplitView`, `AdwViewStack` + `AdwViewSwitcher`, `AdwActionRow`, `AdwStatusPage` empty states, `AdwToastOverlay`, and responsive narrow-window layout.
-- **All Bloat Smart View:** Scans all **829 deduplicated packages** across 21 OEM/carrier/third-party categories against your connected phone, with live `installed / total` counts in the sidebar.
-- **Filter Chips & Live Search:** One-click chips (`All`, `Safe`, `Ads`, `Telemetry`, `Store`, `Carrier`, `AI`, `Cloud`, `Gaming`, `Social`, `Legacy`) combined with live search across names, packages, descriptions, and tags.
+- **All Bloat Smart View:** Scans all **3,877 deduplicated packages** across 32 OEM, tablet, Android TV, chipset, carrier, and third-party categories against your connected phone, tablet, or TV, with live `installed / total` counts in the sidebar.
+- **Filter Chips & Live Search:** One-click chips (`All`, `Safe`, `Ads`, `Telemetry`, `Store`, `Carrier`, `AI`, `Cloud`, `Gaming`, `Social`, `Tablet`, `Legacy`) combined with live search across names, packages, descriptions, and tags.
 - **Respects `disable-only`:** Packages tagged `disable-only` automatically use `pm disable-user --user 0` instead of uninstalling; an optional **Disable Only** batch mode is also available.
 - **Wireless ADB (Android 11+):** Built-in **Pair / Connect** dialog for debugging over Wi-Fi without a USB cable.
 - **Automatic `packages.ini` Updates:** Non-blocking startup auto-fetch (via `curl`/`wget`) saves validated updates to `~/.local/share/android-debloater/packages.ini` with silent offline fallback (disable with `--no-update`).
@@ -115,14 +115,16 @@ Run `debloater --help` (or `debloater --version`) to see all options.
 
 | | | | |
 | :--- | :--- | :--- | :--- |
-| Asus | Carriers | Google | Honor |
-| Huawei | Jio (incl. Jio STB) | Lenovo | Motorola |
-| Nokia | Nothing | OnePlus | Oppo |
-| RealMe | Samsung | Sony | TCL |
-| ThirdParty | Transsion | Vivo | Xiaomi |
-| ZTE | | | |
+| Amazon (Fire Tablets / Fire OS) | AndroidTV (Google TV / Shield) | Asus | Bigme (E-Ink) |
+| Blackview | Carriers | Chipsets (QTI / MTK / Unisoc) | Fairphone |
+| Google (Pixel / Tablet / AOSP) | Honor | Huawei (EMUI / MatePad) | Jio (incl. Jio STB) |
+| Lenovo (Tablets / ZUI / ZUXOS) | LG (Phones / G Pad) | Meizu | Motorola |
+| Nokia | Nothing | OnePlus | Onyx (BOOX E-Ink) |
+| Oppo | RealMe | Samsung (Phones / Galaxy Tab) | Sony |
+| TCL | ThirdParty | Transsion | Unihertz |
+| Vivo | Wiko | Xiaomi | ZTE |
 
-Shared cross-OEM packages live once under `[Shared]` and are referenced via `@shared` in each category section.
+Shared cross-OEM packages live once under `[Shared]` and are referenced via `@shared` in each category section, with functional subgroupings inside each section.
 
 ## Screenshots
 

@@ -285,19 +285,32 @@ static const gchar *match_oem_token(const gchar *lower) {
     if (strstr(lower, "oppo")) return "Oppo";
     if (strstr(lower, "vivo") || strstr(lower, "iqoo")) return "Vivo";
     if (strstr(lower, "sony")) return "Sony";
-    if (strstr(lower, "motorola")) return "Motorola";
+    if (strstr(lower, "motorola") || g_str_has_prefix(lower, "moto")) return "Motorola";
     if (strstr(lower, "lenovo")) return "Lenovo";
     if (strstr(lower, "nokia") || strstr(lower, "hmd")) return "Nokia";
     if (strstr(lower, "tcl") || strstr(lower, "alcatel")) return "TCL";
-    if (strstr(lower, "zte") || strstr(lower, "nubia")) return "ZTE";
+    if (strstr(lower, "zte") || strstr(lower, "nubia") || strstr(lower, "redmagic")) return "ZTE";
     if (strstr(lower, "google")) return "Google";
     if (strstr(lower, "honor")) return "Honor";
     if (strstr(lower, "huawei")) return "Huawei";
-    if (strstr(lower, "nothing")) return "Nothing";
+    if (strstr(lower, "nothing") || g_strcmp0(lower, "cmf") == 0 || g_str_has_prefix(lower, "cmf ")) return "Nothing";
     if (strstr(lower, "tecno") || strstr(lower, "infinix") || strstr(lower, "itel") || strstr(lower, "transsion")) {
         return "Transsion";
     }
     if (strstr(lower, "asus")) return "Asus";
+    if (strstr(lower, "amazon")) return "Amazon";
+    if (g_strcmp0(lower, "lg") == 0 || strstr(lower, "lge") || g_str_has_prefix(lower, "lg-") || g_str_has_prefix(lower, "lg ")) {
+        return "LG";
+    }
+    if (strstr(lower, "meizu")) return "Meizu";
+    if (strstr(lower, "onyx") || strstr(lower, "boox")) return "Onyx";
+    if (strstr(lower, "bigme")) return "Bigme";
+    if (strstr(lower, "blackview")) return "Blackview";
+    if (strstr(lower, "unihertz") || strstr(lower, "agui")) return "Unihertz";
+    if (strstr(lower, "fairphone")) return "Fairphone";
+    if (strstr(lower, "wiko")) return "Wiko";
+    if (strstr(lower, "nvidia") || strstr(lower, "shield")) return "AndroidTV";
+    if (strstr(lower, "jio") || strstr(lower, "reliance")) return "Jio";
     return NULL;
 }
 

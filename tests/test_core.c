@@ -61,6 +61,20 @@ static void test_oem_matching_brand_priority(void) {
     g_assert_cmpstr(adb_match_manufacturer("HUAWEI", "HONOR"), ==, "Honor");
     g_assert_cmpstr(adb_match_manufacturer("samsung", NULL), ==, "Samsung");
     g_assert_cmpstr(adb_match_manufacturer("Nothing", "Nothing"), ==, "Nothing");
+    g_assert_cmpstr(adb_match_manufacturer("Nothing", "CMF"), ==, "Nothing");
+    g_assert_cmpstr(adb_match_manufacturer("LENOVO", "Lenovo"), ==, "Lenovo");
+    g_assert_cmpstr(adb_match_manufacturer("Amazon", "Amazon"), ==, "Amazon");
+    g_assert_cmpstr(adb_match_manufacturer("LGE", "lge"), ==, "LG");
+    g_assert_cmpstr(adb_match_manufacturer("LG", NULL), ==, "LG");
+    g_assert_cmpstr(adb_match_manufacturer("ONYX", "BOOX"), ==, "Onyx");
+    g_assert_cmpstr(adb_match_manufacturer("Bigme", NULL), ==, "Bigme");
+    g_assert_cmpstr(adb_match_manufacturer("Blackview", NULL), ==, "Blackview");
+    g_assert_cmpstr(adb_match_manufacturer("Meizu", NULL), ==, "Meizu");
+    g_assert_cmpstr(adb_match_manufacturer("Fairphone", NULL), ==, "Fairphone");
+    g_assert_cmpstr(adb_match_manufacturer("Unihertz", NULL), ==, "Unihertz");
+    g_assert_cmpstr(adb_match_manufacturer("Wiko", NULL), ==, "Wiko");
+    g_assert_cmpstr(adb_match_manufacturer("NVIDIA", "SHIELD"), ==, "AndroidTV");
+    g_assert_cmpstr(adb_match_manufacturer("ZTE", "RedMagic"), ==, "ZTE");
     g_assert_null(adb_match_manufacturer("UnknownOEM", "MysteryBrand"));
 }
 
@@ -234,6 +248,63 @@ static void test_qr_encode(void) {
     g_assert_false(qr_encode(big, sizeof(big), &qr));
 }
 
+static void test_packages_repo_ini(void) {
+    GKeyFile *kf = packages_load_default("packages.ini", NULL);
+    g_assert_nonnull(kf);
+
+    GPtrArray *cats = packages_get_categories(kf);
+    g_assert_cmpuint(cats->len, ==, 32);
+    for (guint i = 0; i < cats->len; i++) {
+        const gchar *cat = (const gchar *)g_ptr_array_index(cats, i);
+        const gchar *sub = packages_category_subtitle(cat);
+        g_assert_cmpstr(sub, !=, "Custom Category");
+        GPtrArray *pkgs = packages_get_for_category(kf, cat);
+        g_assert_cmpuint(pkgs->len, >, 0);
+        g_ptr_array_free(pkgs, TRUE);
+    }
+    g_ptr_array_free(cats, TRUE);
+
+    /* Verify Lenovo tablet and Amazon Fire tablet entries resolve cleanly */
+    PackageEntry *lenovo_tips = packages_parse_entry(kf, "Lenovo", "com.tblenovo.lenovotips");
+    g_assert_nonnull(lenovo_tips);
+    g_assert_cmpint(lenovo_tips->risk, ==, RISK_SAFE);
+    g_assert_true(packages_has_flag(lenovo_tips->flags, "tablet"));
+    package_entry_free(lenovo_tips);
+
+    PackageEntry *lenovo_id = packages_parse_entry(kf, "Lenovo", "com.lenovo.lsf.user");
+    g_assert_nonnull(lenovo_id);
+    g_assert_cmpstr(lenovo_id->display_name, ==, "Lenovo ID");
+    package_entry_free(lenovo_id);
+
+    PackageEntry *fire_kso = packages_parse_entry(kf, "Amazon", "com.amazon.kindle.kso");
+    g_assert_nonnull(fire_kso);
+    g_assert_true(fire_kso->disable_only);
+    g_assert_true(packages_has_flag(fire_kso->flags, "tablet"));
+    package_entry_free(fire_kso);
+
+    /* Verify safety overrides and new AndroidTV / Wiko categories */
+    PackageEntry *htmlv = packages_parse_entry(kf, "Google", "com.android.htmlviewer");
+    g_assert_nonnull(htmlv);
+    g_assert_cmpint(htmlv->risk, ==, RISK_CAUTION);
+    package_entry_free(htmlv);
+
+    PackageEntry *secime = packages_parse_entry(kf, "Vivo", "com.vivo.secime.service");
+    g_assert_nonnull(secime);
+    g_assert_cmpint(secime->risk, ==, RISK_CAUTION);
+    package_entry_free(secime);
+
+    PackageEntry *tvrec = packages_parse_entry(kf, "AndroidTV", "com.google.android.tvrecommendations");
+    g_assert_nonnull(tvrec);
+    g_assert_true(packages_has_flag(tvrec->flags, "tv"));
+    package_entry_free(tvrec);
+
+    PackageEntry *wiko = packages_parse_entry(kf, "Wiko", "com.wiko.services");
+    g_assert_nonnull(wiko);
+    package_entry_free(wiko);
+
+    g_key_file_free(kf);
+}
+
 int main(int argc, char **argv) {
     g_test_init(&argc, &argv, NULL);
     g_test_add_func("/adb/parse_devices", test_parse_devices_output);
@@ -245,6 +316,7 @@ int main(int argc, char **argv) {
     g_test_add_func("/qr/encode", test_qr_encode);
     g_test_add_func("/packages/shared_and_flags", test_packages_shared_and_flags);
     g_test_add_func("/packages/rejects_garbage", test_packages_rejects_garbage);
+    g_test_add_func("/packages/repo_ini", test_packages_repo_ini);
     g_test_add_func("/undo/round_trip", test_undo_round_trip);
     return g_test_run();
 }
